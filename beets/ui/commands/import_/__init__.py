@@ -9,8 +9,6 @@ from beets import config, logging, plugins, ui
 from beets.exceptions import UserError
 from beets.util import displayable_path, normpath, syspath
 
-from .session import TerminalImportSession
-
 if TYPE_CHECKING:
     import optparse
     from collections.abc import Iterator
@@ -107,6 +105,8 @@ def import_files(
     # Never ask for input in quiet mode.
     if config["import"]["resume"].get() == "ask" and config["import"]["quiet"]:
         config["import"]["resume"] = False
+
+    from .session import TerminalImportSession
 
     session = TerminalImportSession(lib, loghandler, paths, query)
     session.run()
