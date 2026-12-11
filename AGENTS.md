@@ -148,6 +148,20 @@ This branch carries two major sets of improvements on top of Beets 2.15.0: **per
   - Extracts missing `album`, `artist`, `albumartist`, and `year` from parent directory names via `infer_album_from_paths()` (checking `hasattr` for mock items in unit tests).
   - **Invariant**: Do **not** add `break` after `apply_matches(d, self._log)` in the filename pattern loop — `PATTERNS` intentionally cascades (e.g. extracting `track` in an earlier pattern and `title` in a later one for `/tmp/01.m4a`).
 
+### G. Terminal UX & Library Hygiene
+- **`beets/ui/commands/import_/session.py`**:
+  - `TerminalImportSession` shows a `[n/total]` header (total counted in a daemon thread started from `set_config()`, honouring incremental/resume skips), tallies choices in `log_choice()`, and prints an end-of-run summary in `run()`.
+  - `StatusLine` draws a tty-only spinner while `ImportSession.lookup_status(task)` (a no-op context in core, wrapped around `task.lookup_candidates` in `stages.lookup_candidates`) is active. `choose_match`/`choose_item`/duplicate prompts run inside `status.prompt()` so the spinner never overwrites prompt output.
+  - Candidate list adds `source_badge()` (`[MB]`, `[Discogs]`) and `track_count()`; confirm prompt adds `eXpand`/`uneXpand` (toggles `import.detail`) and `open in Web` (only when `data_url`). Letters `x`/`w` were chosen because `d` (edit) and `o` (mbsubmit) are taken by plugins.
+  - **Invariant**: upstream tests asserting the confirm-prompt option tuple (`test/test_plugins.py`, `test/plugins/test_mbsubmit.py`) and the match header divider (`test/ui/commands/test_import.py`) were updated for these changes; keep them in sync.
+  - Duplicate prompt colours the side with the higher average bitrate and prints each side's folders.
+- **`beets/ui/__init__.py`**: `input_(prompt, default=...)` pre-fills editable text via readline on a tty (used by "Enter search").
+- **`beets/ui/commands/import_/__init__.py`**: `--retry-skipped` re-imports paths whose latest `import.log` entry is `skip`/`duplicate-skip` and that still exist (`unresolved_skips()`).
+- **`beets/importer/tasks.py`**: `albums_in_dir()` also collapses subfolders numbered `1..N` (`01. Title`, `2 - Title`) into one album when the parent has no audio and every subfolder's first track has the same non-empty album tag (`_numbered_discs_share_album`).
+- **`beets/ui/commands/list.py`** / **`stats.py`**: `beet ls -t/--table` (fixed column sets, truncates to terminal width); `beet stats` prints an aligned card plus a `Formats` breakdown (one extra `GROUP BY format` query on the fast path).
+- **`beetsplug/doctor.py`**: read-only `beet doctor` audit (incomplete albums, missing art / `original_year`, audio files under `directory` not in the DB, sibling folders differing only by case).
+- **`beetsplug/discogs/__init__.py`**: OAuth/client setup is lazy via `__getattr__("discogs_client")`, so non-import commands never prompt.
+
 ---
 
 ## 4. Coding Conventions & Subtle Pitfalls
@@ -159,4 +173,5 @@ This branch carries two major sets of improvements on top of Beets 2.15.0: **per
 5. **Regression tests**:
    - Performance & cache behavior: `test/test_performance_optimizations.py`
    - Bulk-import matching behavior: `test/test_matching_improvements.py`
+   - Terminal UX, `ls --table`, `doctor`, numbered multi-disc merge: `test/test_ux_improvements.py`
    - Core autotagger & MB tests: `test/autotag/`, `test/plugins/test_musicbrainz.py`, `test/plugins/test_fromfilename.py`, `test/test_metadata_plugins.py`
