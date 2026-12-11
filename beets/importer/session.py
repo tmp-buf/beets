@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import os
 import time
-from typing import TYPE_CHECKING
+from contextlib import AbstractContextManager, nullcontext
+from typing import TYPE_CHECKING, Any
 
 from beets import config, logging, plugins, util
 from beets.util import displayable_path, normpath, pipeline, syspath
@@ -165,6 +166,10 @@ class ImportSession:
                 self.tag_log("asis", paths)
             elif task.skip:
                 self.tag_log("skip", paths)
+
+    def lookup_status(self, task: ImportTask) -> AbstractContextManager[Any]:
+        """Context wrapped around a task's candidate lookup (UI hook)."""
+        return nullcontext()
 
     def should_resume(self, path: PathBytes) -> bool:
         raise NotImplementedError

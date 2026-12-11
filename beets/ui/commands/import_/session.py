@@ -1,8 +1,15 @@
 from __future__ import annotations
 
+import itertools
+import os
+import sys
+import threading
+import time
+import webbrowser
 from collections import Counter
+from contextlib import AbstractContextManager, contextmanager
 from itertools import chain
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from beets import config, importer, logging, plugins, ui
 from beets.autotag import (
@@ -22,21 +29,186 @@ from beets.util.units import human_bytes, human_seconds_short
 from .display import show_change
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterator, Sequence
+
+    import confuse
 
     from beets.autotag import Source
     from beets.importer import ImportSession, ImportTask
     from beets.library import AlbumOrItem, Item
     from beets.util import PathBytes
+    from beets.util.color import ColorName
 
 # Global logger.
 log = logging.getLogger("beets")
 
 
+class StatusLine:
+    """A one-line spinner shown on a tty while a lookup runs and no prompt
+    is on screen, so a slow metadata source doesn't look like a hang.
+    """
+
+    FRAMES = "\u280b\u2819\u2839\u2838\u283c\u2834\u2826\u2827\u2807\u280f"
+    DELAY = 0.3  # Don't flicker for fast lookups.
+
+    def __init__(self) -> None:
+        self.enabled = sys.stdout.isatty()
+        self.lock = threading.Lock()
+        self.msg: str | None = None
+        self.since = 0.0
+        self.prompting = False
+        self.shown = False
+        self.thread: threading.Thread | None = None
+
+    def _loop(self) -> None:
+        for frame in itertools.cycle(self.FRAMES):
+            with self.lock:
+                if (
+                    self.msg
+                    and not self.prompting
+                    and time.monotonic() - self.since > self.DELAY
+                ):
+                    line = f"{frame} {self.msg}"[: ui.term_width() - 1]
+                    sys.stdout.write(f"\r\x1b[2K{colorize('text_faint', line)}")
+                    sys.stdout.flush()
+                    self.shown = True
+            time.sleep(0.1)
+
+    def _clear(self) -> None:
+        # Caller holds the lock.
+        if self.shown:
+            sys.stdout.write("\r\x1b[2K")
+            sys.stdout.flush()
+            self.shown = False
+
+    @contextmanager
+    def busy(self, msg: str) -> Iterator[None]:
+        if not self.enabled:
+            yield
+            return
+        if self.thread is None:
+            self.thread = threading.Thread(target=self._loop, daemon=True)
+            self.thread.start()
+        with self.lock:
+            self.msg, self.since = msg, time.monotonic()
+        try:
+            yield
+        finally:
+            with self.lock:
+                self.msg = None
+                self._clear()
+
+    @contextmanager
+    def prompt(self) -> Iterator[None]:
+        with self.lock:
+            self.prompting = True
+            self._clear()
+        try:
+            yield
+        finally:
+            with self.lock:
+                self.prompting = False
+
+
 class TerminalImportSession(importer.ImportSession):
     """An import session that runs in a terminal."""
 
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.status = StatusLine()
+        self.tally: Counter[str] = Counter()
+        self.skipped_paths: list[str] = []
+        self.done = 0
+        self.total: int | None = None
+
+    def lookup_status(self, task: ImportTask) -> AbstractContextManager[None]:
+        name = os.path.basename(task.paths[-1]) if task.paths else b""
+        return self.status.busy(f"Looking up {displayable_path(name)}\u2026")
+
+    def _count_tasks(self) -> None:
+        """Count pending album/track tasks for the progress header."""
+        from beets.importer.tasks import ImportTaskFactory
+
+        total = 0
+        for toppath in self.paths or []:
+            for dirs, paths in ImportTaskFactory(toppath, self).paths():
+                if self.config["singletons"]:
+                    total += sum(
+                        not self.already_imported(toppath, [p]) for p in paths
+                    )
+                elif not self.already_imported(toppath, dirs):
+                    total += 1
+        self.total = total
+
+    def set_config(self, config: confuse.ConfigView) -> None:
+        super().set_config(config)
+        # Count in the background so the first lookup isn't delayed.
+        if self.query is None:
+            threading.Thread(target=self._count_tasks, daemon=True).start()
+
+    def progress(self) -> str:
+        """Return a `[n/total]` header for the next task."""
+        self.done += 1
+        total = "\u2026" if self.total is None else max(self.total, self.done)
+        return colorize("text_faint", f"[{self.done}/{total}]")
+
     def choose_match(self, task: ImportTask) -> AlbumMatch | importer.Action:
+        with self.status.prompt():
+            return self._choose_match(task)
+
+    def choose_item(
+        self, task: SingletonImportTask
+    ) -> TrackMatch | importer.Action:
+        with self.status.prompt():
+            return self._choose_item(task)
+
+    def log_choice(self, task: ImportTask, duplicate: bool = False) -> None:
+        super().log_choice(task, duplicate)
+        applied = task.choice_flag in (
+            importer.Action.APPLY,
+            importer.Action.RETAG,
+        )
+        if duplicate:
+            self.tally["duplicates"] += 1
+            if task.skip:
+                self.tally["imported" if applied else "as-is"] -= 1
+        elif applied:
+            self.tally["imported"] += 1
+        elif task.choice_flag is importer.Action.ASIS:
+            self.tally["as-is"] += 1
+        if task.skip:
+            self.tally["skipped"] += 1
+            self.skipped_paths.append(displayable_path(task.paths, "; "))
+
+    def run(self) -> None:
+        start = time.monotonic()
+        super().run()
+        self.print_summary(time.monotonic() - start)
+
+    def print_summary(self, elapsed: float) -> None:
+        if not +self.tally:
+            return
+        ui.print_()
+        ui.print_(colorize("text_faint", "\u2500" * min(ui.term_width(), 60)))
+        rows: list[tuple[str, str, ColorName]] = [
+            ("imported", "Imported", "text_success"),
+            ("as-is", "As-is", "text_highlight_minor"),
+            ("skipped", "Skipped", "text_warning"),
+            ("duplicates", "Duplicates", "text_highlight_minor"),
+        ]
+        parts = [
+            colorize(color, f"{label} {self.tally[key]}")
+            for key, label, color in rows
+            if self.tally[key]
+        ]
+        parts.append(f"Elapsed {human_seconds_short(elapsed)}")
+        ui.print_("  ".join(parts))
+        for path in self.skipped_paths:
+            ui.print_(colorize("text_faint", f"  skipped: {path}"))
+        if self.skipped_paths and config["import"]["log"].get() is not None:
+            ui.print_("Retry them with: beet import --retry-skipped")
+
+    def _choose_match(self, task: ImportTask) -> AlbumMatch | importer.Action:
         """Given an initial autotagging of items, go through an interactive
         dance with the user to ask for a choice of metadata. Returns an
         AlbumMatch object, ASIS, or SKIP.
@@ -48,7 +220,7 @@ class TerminalImportSession(importer.ImportSession):
         path_str = colorize("import_path", path_str0)
         items_str0 = f"({len(task.items)} items)"
         items_str = colorize("import_path_items", items_str0)
-        ui.print_(" ".join([path_str, items_str]))
+        ui.print_(" ".join([self.progress(), path_str, items_str]))
 
         # Let plugins display info or prompt the user before we go through the
         # process of selecting candidate.
@@ -124,14 +296,14 @@ class TerminalImportSession(importer.ImportSession):
                 assert isinstance(choice, AlbumMatch)
                 return choice
 
-    def choose_item(
+    def _choose_item(
         self, task: SingletonImportTask
     ) -> TrackMatch | importer.Action:
         """Ask the user for a choice about tagging a single item. Returns
         either an action constant or a TrackMatch object.
         """
         ui.print_()
-        ui.print_(displayable_path(task.item.path))
+        ui.print_(self.progress(), displayable_path(task.item.path))
 
         # Take immediate action if appropriate.
         # TODO: introduce beets.autotag.Candidates to remove these assertions
@@ -179,9 +351,26 @@ class TerminalImportSession(importer.ImportSession):
                     task.rec = post_choice.recommendation
 
     def _report_item_summary(
-        self, prefix: Literal["Old", "New"], items: list[Item], is_album: bool
+        self,
+        prefix: Literal["Old", "New"],
+        items: list[Item],
+        is_album: bool,
+        other_bitrate: float | None = None,
     ) -> None:
-        ui.print_(f"{prefix}: {summarize_items(items, not is_album)}")
+        summary = summarize_items(items, not is_album)
+        if other_bitrate is not None and items:
+            # Green for the side with the better average bitrate.
+            rate = _avg_bitrate(items)
+            if rate != other_bitrate:
+                better = rate > other_bitrate
+                summary = colorize(
+                    "text_success" if better else "text_warning", summary
+                )
+        ui.print_(f"{prefix}: {summary}")
+        if dirs := sorted({os.path.dirname(i.path) for i in items}):
+            ui.print_(
+                colorize("text_faint", f"     {displayable_path(dirs, '; ')}")
+            )
         if self.config["duplicate_verbose_prompt"].get(bool):
             for dup in items:
                 print(f"  {dup}")
@@ -201,18 +390,22 @@ class TerminalImportSession(importer.ImportSession):
             return "s"
         # Print some detail about the existing and new items so the
         # user can make an informed decision.
+        new_items = task.imported_items()
+        new_rate = _avg_bitrate(new_items) if new_items else None
+        old_rates = []
         for duplicate in found_duplicates:
-            self._report_item_summary(
-                "Old",
-                (
-                    list(duplicate.items())
-                    if isinstance(duplicate, Album)
-                    else [duplicate]
-                ),
-                is_album,
+            old_items = (
+                list(duplicate.items())
+                if isinstance(duplicate, Album)
+                else [duplicate]
             )
+            if old_items:
+                old_rates.append(_avg_bitrate(old_items))
+            self._report_item_summary("Old", old_items, is_album, new_rate)
 
-        self._report_item_summary("New", task.imported_items(), is_album)
+        self._report_item_summary(
+            "New", new_items, is_album, max(old_rates) if old_rates else None
+        )
 
         return ui.input_options(DuplicateAction.strict_options())
 
@@ -221,9 +414,10 @@ class TerminalImportSession(importer.ImportSession):
     ) -> DuplicateAction:
         action = super().get_duplicate_action(task, found_duplicates)
         if action is DuplicateAction.ASK:
-            return DuplicateAction(
-                self._get_duplicate_action_from_user(task, found_duplicates)
-            )  # type: ignore[call-arg]
+            with self.status.prompt():
+                return DuplicateAction(
+                    self._get_duplicate_action_from_user(task, found_duplicates)
+                )  # type: ignore[call-arg]
 
         return action
 
@@ -319,6 +513,10 @@ class TerminalImportSession(importer.ImportSession):
                     extra_choices.remove(c)
 
         return choices + extra_choices
+
+
+def _avg_bitrate(items: Sequence[Item]) -> float:
+    return sum(item.bitrate for item in items) / len(items)
 
 
 def summarize_items(items: Sequence[Item], singleton: bool) -> str:
@@ -469,11 +667,14 @@ def choose_candidate(
                 line_parts = [
                     colorize(dist_color, f"{i + 1}."),
                     match.distance.string,
+                    source_badge(match.info.data_source),
                     colorize(
                         dist_color if i == 0 else "text_highlight_minor",
                         f"{match.info.artist} - {match.info.name}",
                     ),
                 ]
+                if isinstance(match, AlbumMatch):
+                    line_parts.append(track_count(match))
                 ui.print_(f"  {' '.join(line_parts)}")
 
                 # Penalties.
@@ -520,15 +721,52 @@ def choose_candidate(
         # Bell ring when user interaction is needed.
         if config["import"]["bell"]:
             ui.print_("\a", end="")
-        sel = ui.input_options(
-            ("Apply", "More candidates", *choice_opts),
-            require=require,
-            default=default,
-        )
+        while True:
+            detail = config["import"]["detail"].get(bool)
+            url = match.info.data_url
+            extra_opts = ["uneXpand" if detail else "eXpand"]
+            if url:
+                extra_opts.append("open in Web")
+            sel = ui.input_options(
+                ("Apply", "More candidates", *choice_opts, *extra_opts),
+                require=require,
+                default=default,
+            )
+            if sel == "x":
+                # Toggle unchanged-track detail for the rest of the session.
+                config["import"]["detail"] = not detail
+                show_change(match, source)
+            elif sel == "w" and url:
+                webbrowser.open(url)
+            else:
+                break
         if sel == "a":
             return match
         if sel in choice_actions:
             return choice_actions[sel]
+
+
+SOURCE_BADGES = {"MusicBrainz": "MB"}
+
+
+def source_badge(data_source: str | None) -> str:
+    """Short `[MB]`-style tag naming the metadata source of a candidate."""
+    name = SOURCE_BADGES.get(data_source or "", data_source or "?")
+    return colorize("text_faint", f"[{name}]")
+
+
+def track_count(match: AlbumMatch) -> str:
+    """`12/12 tracks`, plus missing/unmatched counts when they differ."""
+    total = len(match.info.tracks)
+    text = f"{total - len(match.extra_tracks)}/{total} tracks"
+    notes = []
+    if match.extra_tracks:
+        notes.append(f"{len(match.extra_tracks)} missing")
+    if match.extra_items:
+        notes.append(f"{len(match.extra_items)} unmatched")
+    if not notes:
+        return colorize("text_faint", text)
+    return colorize("text_warning", " \u00b7 ".join([text, *notes]))
 
 
 def manual_search(session: ImportSession, task: ImportTask) -> Proposal:
@@ -537,8 +775,10 @@ def manual_search(session: ImportSession, task: ImportTask) -> Proposal:
     Input either an artist and album (for full albums) or artist and
     track name (for singletons) for manual search.
     """
-    artist = ui.input_("Artist:").strip()
-    name = ui.input_(f"{task.source.type.capitalize()}:").strip()
+    artist = ui.input_("Artist:", default=task.source.artist).strip()
+    name = ui.input_(
+        f"{task.source.type.capitalize()}:", default=task.source.name
+    ).strip()
 
     method = tag_item if isinstance(task, SingletonImportTask) else tag_album
     return method(task.source, artist, name)
