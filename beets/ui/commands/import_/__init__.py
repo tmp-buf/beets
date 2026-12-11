@@ -24,6 +24,7 @@ class ImportCLIOpts(Protocol):
     copy: bool | None
     library: bool | None
     from_logfiles: list[str] | None
+    retry_skipped: bool | None
 
 
 def get_common_path(paths_string: str) -> str:
@@ -62,6 +63,29 @@ def paths_from_logfile(path: str) -> Iterator[str]:
                 raise ValueError(f"line {i} contains unknown verb {verb}")
 
             yield get_common_path(paths)
+
+
+def unresolved_skips(path: str) -> list[str]:
+    """Return paths whose latest entry in the import log is a skip and
+    that still exist on disk, in the order they were first logged.
+    """
+    last: dict[str, str] = {}
+    with open(path, encoding="utf-8") as fp:
+        for line in fp:
+            verb, _, paths = line.rstrip("\n").partition(" ")
+            if paths and verb in {
+                "asis",
+                "skip",
+                "duplicate-skip",
+                "duplicate-keep",
+                "duplicate-replace",
+            }:
+                last[get_common_path(paths)] = verb
+    return [
+        p
+        for p, verb in last.items()
+        if verb in {"skip", "duplicate-skip"} and os.path.exists(syspath(p))
+    ]
 
 
 def parse_logfiles(logfiles: list[str]) -> Iterator[str]:
@@ -133,6 +157,17 @@ def import_func(lib: Library, opts: ImportCLIOpts, args: list[str]) -> None:
         # The paths from the logfiles go into a separate list to allow handling
         # errors differently from user-specified paths.
         paths_from_logfiles = list(parse_logfiles(opts.from_logfiles or []))
+        if opts.retry_skipped:
+            if config["import"]["log"].get() is None:
+                raise UserError("--retry-skipped needs import.log to be set")
+            logpath = syspath(config["import"]["log"].as_filename())
+            try:
+                retry = unresolved_skips(logpath)
+            except OSError as err:
+                raise UserError(f"unreadable logfile {logpath}: {err}") from err
+            if not retry and not paths:
+                raise UserError("no skipped albums left to retry")
+            paths_from_logfiles += retry
 
         if not paths and not paths_from_logfiles:
             raise UserError("no path specified")
@@ -378,6 +413,12 @@ import_cmd.parser.add_option(
     action="append",
     metavar="PATH",
     help="read skipped paths from an existing logfile",
+)
+import_cmd.parser.add_option(
+    "--retry-skipped",
+    dest="retry_skipped",
+    action="store_true",
+    help="re-import paths still marked skipped in the import log",
 )
 import_cmd.parser.add_option(
     "--set",

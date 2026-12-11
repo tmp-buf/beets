@@ -30,7 +30,7 @@ class MBSubmitPluginTest(
 
         # Manually build the string for comparing the output.
         tracklist = (
-            "Open files with Picard? "
+            "eXpand? "
             "01. Tag Track 1 - Tag Artist (0:01)\n"
             "02. Tag Track 2 - Tag Artist (0:01)"
         )
@@ -46,9 +46,7 @@ class MBSubmitPluginTest(
         self.importer.run()
 
         # Manually build the string for comparing the output.
-        tracklist = (
-            "Open files with Picard? 02. Tag Track 2 - Tag Artist (0:01)"
-        )
+        tracklist = "eXpand? 02. Tag Track 2 - Tag Artist (0:01)"
         assert tracklist in self.io.getoutput()
 
     def test_choices_offered_with_no_recommendation(self):

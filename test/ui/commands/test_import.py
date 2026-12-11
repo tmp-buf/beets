@@ -106,7 +106,7 @@ class ShowChangeTestCase(IOMixin, BeetsTestCase):
         msg = self._show_change()
         assert (
             msg
-            == """
+            == """  ────────────────────────────────────────────────────
   Match (90.0%):
   the artist - café
   ≠ album, artist
@@ -130,7 +130,7 @@ class ShowChangeTestCase(IOMixin, BeetsTestCase):
         msg = self._show_change()
         assert (
             msg
-            == """
+            == """  ────────────────────────────────────────────────────
   Match (90.0%):
   the artist - café
   ≠ album, artist

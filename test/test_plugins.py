@@ -290,6 +290,7 @@ class TestPromptChoices(TerminalImportMixin, PluginImportHelper):
             "aBort",
             "Foo",
             "baZ",
+            "eXpand",
         )
 
         self.importer.add_choice(Action.SKIP)
@@ -326,6 +327,7 @@ class TestPromptChoices(TerminalImportMixin, PluginImportHelper):
             "aBort",
             "Foo",
             "baR",
+            "eXpand",
         )
 
         config["import"]["singletons"] = True
@@ -367,6 +369,7 @@ class TestPromptChoices(TerminalImportMixin, PluginImportHelper):
             "enter Id",
             "aBort",
             "baZ",
+            "eXpand",
         )
         self.importer.add_choice(Action.SKIP)
         self.importer.run()
@@ -404,6 +407,7 @@ class TestPromptChoices(TerminalImportMixin, PluginImportHelper):
             "enter Id",
             "aBort",
             "Foo",
+            "eXpand",
         )
 
         # DummyPlugin.foo() should be called once
@@ -449,6 +453,7 @@ class TestPromptChoices(TerminalImportMixin, PluginImportHelper):
             "enter Id",
             "aBort",
             "Foo",
+            "eXpand",
         )
 
         # DummyPlugin.foo() should be called once

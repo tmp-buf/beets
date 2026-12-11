@@ -13,7 +13,7 @@ import sqlite3
 import sys
 import textwrap
 import traceback
-from functools import cache
+from functools import cache, partial
 from typing import TYPE_CHECKING, Any, Literal, TextIO, TypeVar, overload
 
 import confuse
@@ -159,12 +159,23 @@ def should_move(move_opt: bool | None = None) -> bool:
 # Input prompts.
 
 
-def input_(prompt: str | None = None) -> str:
+def input_(prompt: str | None = None, default: str | None = None) -> str:
     """Like `input`, but decodes the result to a Unicode string.
     Raises a UserError if stdin is not available. The prompt is sent to
     stdout rather than stderr. A printed between the prompt and the
-    input cursor.
+    input cursor. On an interactive terminal with readline, `default` is
+    pre-filled as editable text.
     """
+    hooked = False
+    if default and getattr(sys.stdin, "isatty", bool)():
+        try:
+            import readline
+        except ImportError:
+            pass
+        else:
+            readline.set_startup_hook(partial(readline.insert_text, default))
+            hooked = True
+
     # raw_input incorrectly sends prompts to stderr, not stdout, so we
     # use print_() explicitly to display prompts.
     # https://bugs.python.org/issue1927
@@ -175,6 +186,9 @@ def input_(prompt: str | None = None) -> str:
         resp = input()
     except EOFError:
         raise UserError("stdin stream ended while input required")
+    finally:
+        if hooked:
+            readline.set_startup_hook()
 
     return resp
 

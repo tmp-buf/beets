@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import textwrap
 from dataclasses import dataclass
 from functools import cached_property, singledispatch
@@ -22,6 +23,13 @@ if TYPE_CHECKING:
     from beets.util.color import ColorName
 
 VARIOUS_ARTISTS = "Various Artists"
+
+
+def hyperlink(url: str) -> str:
+    """Make `url` clickable in terminals that support OSC 8 links."""
+    if not sys.stdout.isatty():
+        return url
+    return f"\x1b]8;;{url}\x1b\\{url}\x1b]8;;\x1b\\"
 
 
 @dataclass
@@ -64,8 +72,9 @@ class Change:
         artist name,...) and summarizing the changes that would be made should
         the user accept the match.
         """
-        # Print newline at beginning of change block.
-        parts = [""]
+        # Divider at the beginning of the change block.
+        width = min(ui.term_width() - len(self.indent_header), 60)
+        parts = [ui.colorize("text_faint", "\u2500" * width)]
 
         # 'Match' line and similarity.
         parts.append(f"Match ({self.match.distance.string}):")
@@ -85,7 +94,7 @@ class Change:
             parts.append(disambig)
 
         if data_url := self.match.info.data_url:
-            parts.append(ui.colorize("text_faint", f"{data_url}"))
+            parts.append(ui.colorize("text_faint", hyperlink(data_url)))
 
         ui.print_(textwrap.indent("\n".join(parts), self.indent_header))
 

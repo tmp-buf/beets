@@ -203,7 +203,8 @@ def lookup_candidates(session: ImportSession, task: ImportTask) -> None:
 
     # Restrict the initial lookup to IDs specified by the user via the -m
     # option. Currently all the IDs are passed onto the tasks directly.
-    task.lookup_candidates(session.config["search_ids"].as_str_seq())
+    with session.lookup_status(task):
+        task.lookup_candidates(session.config["search_ids"].as_str_seq())
 
 
 @pipeline.stage
