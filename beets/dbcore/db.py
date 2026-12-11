@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 from abc import ABC, abstractmethod
-from collections import UserDict, defaultdict
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -89,6 +89,10 @@ class NotFoundError(LookupError):
     pass
 
 
+_DRIVE_PREFIX_RE = re.compile(r"^[a-zA-Z]:")
+_DRIVE_COLON_RE = re.compile(r"(?<=[a-zA-Z]):")
+
+
 class FormattedMapping(Mapping[str, str]):
     """A `dict`-like formatted view of a model.
 
@@ -104,7 +108,6 @@ class FormattedMapping(Mapping[str, str]):
     """
 
     model: Model
-    model_keys: set[str]
 
     ALL_KEYS = "*"
 
@@ -116,17 +119,40 @@ class FormattedMapping(Mapping[str, str]):
     ) -> None:
         self.for_path = for_path
         self.model = model
-        self.model_keys = set(
-            # Performance note: this triggers a database query.
-            self.model.keys(True)
-            if included_keys == self.ALL_KEYS
-            else included_keys
+        self._all_keys_mode = included_keys == self.ALL_KEYS
+        self._explicit_keys: set[str] | None = (
+            None if self._all_keys_mode else set(included_keys)
+        )
+        if for_path:
+            self._sep_repl = beets.config["path_sep_replace"].as_str()
+            self._sep_drive = beets.config["drive_sep_replace"].as_str()
+
+    @cached_property
+    def model_keys(self) -> set[str]:
+        if self._explicit_keys is not None:
+            return self._explicit_keys
+        # Performance note: this triggers a database query.
+        return set(self.model.keys(True))
+
+    def _has_model_key(self, key: str) -> bool:
+        if self._explicit_keys is not None:
+            return key in self._explicit_keys
+        model = self.model
+        return (
+            key in model._fields
+            or key in model._values_flex
+            or key in model._getters()
         )
 
     def __getitem__(self, key: str) -> str:
-        if key in self.model_keys:
+        if self._has_model_key(key):
             return self._get_formatted(self.model, key)
         raise KeyError(key)
+
+    def __contains__(self, key: object) -> bool:
+        if not isinstance(key, str):
+            return False
+        return self._has_model_key(key)
 
     def __iter__(self) -> Iterator[str]:
         return iter(self.model_keys)
@@ -150,38 +176,47 @@ class FormattedMapping(Mapping[str, str]):
             value = value.decode("utf-8", "ignore")
 
         if self.for_path:
-            sep_repl = beets.config["path_sep_replace"].as_str()
-            sep_drive = beets.config["drive_sep_replace"].as_str()
-
-            if re.match(r"^[a-zA-Z]:", value):
-                value = re.sub(r"(?<=[a-zA-Z]):", sep_drive, value)
+            if _DRIVE_PREFIX_RE.match(value):
+                value = _DRIVE_COLON_RE.sub(self._sep_drive, value)
 
             for sep in (os.path.sep, os.path.altsep):
                 if sep:
-                    value = value.replace(sep, sep_repl)
+                    value = value.replace(sep, self._sep_repl)
 
         return value
 
 
-class LazyDict(UserDict[str, Any]):
-    """Lazily convert types for attributes fetched from the database"""
+_EMPTY_RAW: JSONDict = {}
+
+
+class LazyDict(Mapping[str, Any]):
+    """Lazily convert types for attributes fetched from the database."""
+
+    __slots__ = ("_convert", "_raw", "data")
 
     def __init__(
         self, data: JSONDict, convert: Callable[[str, Any], Any]
     ) -> None:
-        super().__init__()
+        self.data: JSONDict = {}
         self._raw = data
         self._convert = convert
 
-    def __missing__(self, key: str) -> Any:
-        if key in self._raw:
-            value = self._convert(key, self._raw[key])
-            self.data[key] = value
+    def __getitem__(self, key: str) -> Any:
+        data = self.data
+        if key in data:
+            return data[key]
+        raw = self._raw
+        if key in raw:
+            value = self._convert(key, raw[key])
+            data[key] = value
             return value
         return None
 
+    def __setitem__(self, key: str, value: Any) -> None:
+        self.data[key] = value
+
     def __delitem__(self, key: str) -> None:
-        """Delete both converted and base data"""
+        """Delete both converted and base data."""
         if key in self.data:
             del self.data[key]
         if key in self._raw:
@@ -193,27 +228,54 @@ class LazyDict(UserDict[str, Any]):
 
     def __iter__(self) -> Iterator[str]:
         """Iterate over the available field names (excluding computed fields)."""
-        return iter(self._all_keys)
+        if not self._raw:
+            return iter(self.data)
+        if not self.data:
+            return iter(self._raw)
+        return iter(self._raw.keys() | self.data.keys())
 
     def __len__(self) -> int:
-        return len(self._all_keys)
+        if not self._raw:
+            return len(self.data)
+        if not self.data:
+            return len(self._raw)
+        return len(self._raw.keys() | self.data.keys())
+
+    def __bool__(self) -> bool:
+        return bool(self.data or self._raw)
 
     @property
     def _all_keys(self) -> set[str]:
         return self._raw.keys() | self.data.keys()
 
     def keys(self) -> KeysView[str]:
+        if not self._raw:
+            return self.data.keys()
+        if not self.data:
+            return self._raw.keys()
         return dict.fromkeys(self._all_keys).keys()
 
+    def items(self) -> Any:
+        for key in self:
+            yield key, self[key]
+
     def copy(self) -> Self:
-        new = self.__class__(self._raw.copy(), self._convert)
+        new = self.__class__.__new__(self.__class__)
         new.data = self.data.copy()
+        new._raw = self._raw.copy() if self._raw else _EMPTY_RAW
+        new._convert = self._convert
         return new
 
     def get(self, key: str, default: Any | None = None) -> Any:
         """Like dict.get, but also consult raw values for lazy conversion."""
-        if key in self:
-            return self[key]
+        data = self.data
+        if key in data:
+            return data[key]
+        raw = self._raw
+        if key in raw:
+            value = self._convert(key, raw[key])
+            data[key] = value
+            return value
         return default
 
 
@@ -245,6 +307,10 @@ class Model(ABC, Generic[D]):
     """
 
     id: int | None
+    _dirty: set[str]
+    _db: D | None
+    _values_fixed: LazyDict
+    _values_flex: LazyDict
 
     # Abstract components (to be provided by subclasses).
 
@@ -370,14 +436,24 @@ class Model(ABC, Generic[D]):
         `fixed_values`/`flex_values` are raw values loaded from the database and
         converted lazily on access. `kwargs` are normal initial field values.
         """
-        self._db = db
-        self._dirty: set[str] = set()
-        self._values_fixed = LazyDict(fixed_values or {}, self._convert)
-        self._values_flex = LazyDict(flex_values or {}, self._convert)
+        d = self.__dict__
+        d["_db"] = db
+        d["_dirty"] = set()
+        d["_values_fixed"] = LazyDict(
+            fixed_values if fixed_values is not None else _EMPTY_RAW,
+            self._convert,
+        )
+        d["_values_flex"] = LazyDict(
+            flex_values if flex_values is not None else _EMPTY_RAW,
+            self._convert,
+        )
 
         # Initial contents.
-        self.update(kwargs)
-        self.clear_dirty()
+        if kwargs:
+            self.update(kwargs)
+            d["_dirty"] = set()
+        if db is not None:
+            d["_revision"] = db.revision
 
     def __repr__(self) -> str:
         return (
@@ -464,13 +540,14 @@ class Model(ABC, Generic[D]):
             return self._type(key).null
         if key in self._values_flex:  # Flexible.
             return self._values_flex[key]
-        # Field names are lowercased when queries are parsed, while flexible
-        # attributes are stored with their case preserved, so fall back to a
-        # case-insensitive lookup.
-        lower_key = key.lower()
-        flex_keys = {k.lower(): k for k in self._values_flex}
-        if lower_key in flex_keys:
-            return self._values_flex[flex_keys[lower_key]]
+        if self._values_flex:
+            # Field names are lowercased when queries are parsed, while flexible
+            # attributes are stored with their case preserved, so fall back to a
+            # case-insensitive lookup.
+            lower_key = key.lower()
+            for flex_k in self._values_flex:
+                if flex_k.lower() == lower_key:
+                    return self._values_flex[flex_k]
         if raise_:
             raise KeyError(key)
         return default
@@ -612,23 +689,35 @@ class Model(ABC, Generic[D]):
                 tx.mutate(query, subvars)
 
             # Modified/added flexible attributes.
-            for key, value in self._values_flex.items():
-                if key in self._dirty:
-                    self._dirty.remove(key)
-                    value = self._type(key).to_sql(value)
-                    tx.mutate(
+            if self._dirty and self._values_flex:
+                flex_inserts: list[tuple[SQLiteType, ...]] = []
+                for key, value in self._values_flex.items():
+                    if key in self._dirty:
+                        self._dirty.remove(key)
+                        flex_inserts.append(
+                            (self.id, key, self._type(key).to_sql(value))
+                        )
+                if flex_inserts:
+                    tx.mutate_many(
                         f"INSERT INTO {self._flex_table} "
                         "(entity_id, key, value) "
                         "VALUES (?, ?, ?);",
-                        (self.id, key, value),
+                        flex_inserts,
                     )
 
-            # Deleted flexible attributes.
-            for key in self._dirty:
-                tx.mutate(
-                    f"DELETE FROM {self._flex_table} WHERE entity_id=? AND key=?",
-                    (self.id, key),
-                )
+            # Deleted flexible attributes (ignore fixed fields such as "id").
+            if self._dirty:
+                flex_deletes = [
+                    (self.id, key)
+                    for key in self._dirty
+                    if key not in self._fields
+                ]
+                if flex_deletes:
+                    tx.mutate_many(
+                        f"DELETE FROM {self._flex_table} "
+                        "WHERE entity_id=? AND key=?",
+                        flex_deletes,
+                    )
 
         self.clear_dirty()
 
@@ -666,15 +755,44 @@ class Model(ABC, Generic[D]):
         db = self._check_db(need_id=False)
 
         with db.transaction() as tx:
-            new_id = tx.mutate(f"INSERT INTO {self._table} DEFAULT VALUES")
-            self.id = new_id
             self.added = time.time()
+            cols: list[str] = []
+            subvars: list[SQLiteType] = []
+            values_fixed = self._values_fixed
+            for key, typ in self._fields.items():
+                if key == "id":
+                    continue
+                val = values_fixed.get(key, typ.null)
+                if val is not None:
+                    cols.append(key)
+                    subvars.append(typ.to_sql(val))
 
-            # Mark every non-null field as dirty and store.
-            for key in self:
-                if self[key] is not None:
-                    self._dirty.add(key)
-            self.store()
+            if cols:
+                placeholders = ",".join("?" * len(cols))
+                new_id = tx.mutate(
+                    f"INSERT INTO {self._table} ({','.join(cols)}) "
+                    f"VALUES ({placeholders})",
+                    subvars,
+                )
+            else:
+                new_id = tx.mutate(f"INSERT INTO {self._table} DEFAULT VALUES")
+            self.id = new_id
+
+            if self._values_flex:
+                flex_inserts: list[tuple[SQLiteType, ...]] = [
+                    (new_id, key, self._type(key).to_sql(value))
+                    for key, value in self._values_flex.items()
+                    if value is not None
+                ]
+                if flex_inserts:
+                    tx.mutate_many(
+                        f"INSERT INTO {self._flex_table} "
+                        "(entity_id, key, value) "
+                        "VALUES (?, ?, ?);",
+                        flex_inserts,
+                    )
+
+        self.clear_dirty()
 
     # Formatting and templating.
     _formatter: type[FormattedMapping]
@@ -694,10 +812,9 @@ class Model(ABC, Generic[D]):
 
         If `for_path` is true, then no new path separators are added to the template.
         """
-        # Perform substitution.
-        return get_template(fmt).substitute(
-            self.formatted(for_path=for_path), self._template_funcs()
-        )
+        tmpl = get_template(fmt)
+        funcs = self._template_funcs() if tmpl.funcnames else {}
+        return tmpl.substitute(self.formatted(for_path=for_path), funcs)
 
     # Parsing.
 
@@ -766,11 +883,22 @@ class Results(Sequence[AnyModel]):
         self.limit = limit
         self.flex_rows = flex_rows
 
-        # We keep a queue of rows we haven't yet consumed for
-        # materialization. We preserve the original total number of
-        # rows.
+        # We keep a cursor into rows we haven't yet consumed for
+        # materialization, avoiding O(N^2) list.pop(0) shifts.
         self._rows = rows
+        self._row_idx = 0
         self._row_count = len(rows)
+        self._flex_attrs: dict[int, FlexAttrs] | None = None
+        if rows:
+            raw_keys = rows[0].keys()
+            self._id_col_idx = raw_keys.index("id") if "id" in raw_keys else -1
+            if any(k.startswith("flex") for k in raw_keys):
+                self._row_keys: tuple[str, ...] | None = None
+            else:
+                self._row_keys = tuple(raw_keys)
+        else:
+            self._id_col_idx = -1
+            self._row_keys = ()
 
         # The materialized objects corresponding to rows that have been
         # consumed.
@@ -786,27 +914,37 @@ class Results(Sequence[AnyModel]):
         a `Results` object a second time should be much faster than the
         first.
         """
-
-        # Index flexible attributes by the item ID, so we have easier access
-        flex_attrs = self._get_indexed_flex_attrs()
+        # Index flexible attributes by the item ID once per Results instance.
+        flex_attrs = self._flex_attrs
+        if flex_attrs is None:
+            flex_attrs = self._get_indexed_flex_attrs()
+            self._flex_attrs = flex_attrs
 
         index = 0  # Position in the materialized objects.
-        while index < len(self._objects) or self._rows:
+        objects = self._objects
+        rows = self._rows
+        row_count = self._row_count
+        id_col_idx = self._id_col_idx
+        make_model = self._make_model
+        slow_query = self.query
+        while index < len(objects) or self._row_idx < row_count:
             # Are there previously-materialized objects to produce?
-            if index < len(self._objects):
-                yield self._objects[index]
+            if index < len(objects):
+                yield objects[index]
                 index += 1
 
             # Otherwise, we consume another row, materialize its object
             # and produce it.
             else:
-                while self._rows:
-                    row = self._rows.pop(0)
-                    obj = self._make_model(row, flex_attrs.get(row["id"], {}))
-                    # If there is a slow-query predicate, ensurer that the
+                while self._row_idx < row_count:
+                    row = rows[self._row_idx]
+                    self._row_idx += 1
+                    row_id = row[id_col_idx] if id_col_idx >= 0 else row["id"]
+                    obj = make_model(row, flex_attrs.get(row_id, _EMPTY_RAW))
+                    # If there is a slow-query predicate, ensure that the
                     # object passes it.
-                    if not self.query or self.query.match(obj):
-                        self._objects.append(obj)
+                    if not slow_query or slow_query.match(obj):
+                        objects.append(obj)
                         index += 1
                         yield obj
                         break
@@ -827,22 +965,39 @@ class Results(Sequence[AnyModel]):
         return objects
 
     def _get_indexed_flex_attrs(self) -> dict[int, FlexAttrs]:
-        """Index flexible attributes by the entity id they belong to"""
+        """Index flexible attributes by the entity id they belong to."""
+        flex_rows = self.flex_rows
+        if not flex_rows:
+            return {}
         flex_values: dict[int, FlexAttrs] = {}
-        for row in self.flex_rows:
-            if row["entity_id"] not in flex_values:
-                flex_values[row["entity_id"]] = {}
-
-            flex_values[row["entity_id"]][row["key"]] = row["value"]
+        # Fast path when flex_rows came from SELECT entity_id, key, value
+        if len(flex_rows[0]) == 3:
+            for entity_id, key, value in flex_rows:
+                attrs = flex_values.get(entity_id)
+                if attrs is None:
+                    flex_values[entity_id] = {key: value}
+                else:
+                    attrs[key] = value
+        else:
+            for row in flex_rows:
+                entity_id = row["entity_id"]
+                attrs = flex_values.get(entity_id)
+                if attrs is None:
+                    flex_values[entity_id] = {row["key"]: row["value"]}
+                else:
+                    attrs[row["key"]] = row["value"]
 
         return flex_values
 
     def _make_model(
-        self, row: sqlite3.Row, flex_values: FlexAttrs = {}
+        self, row: sqlite3.Row, flex_values: FlexAttrs = _EMPTY_RAW
     ) -> AnyModel:
-        """Create a Model object for the given row"""
-        cols = dict(row)
-        values = {k: v for (k, v) in cols.items() if k[:4] != "flex"}
+        """Create a Model object for the given row."""
+        row_keys = self._row_keys
+        if row_keys is not None:
+            values = dict(zip(row_keys, row))
+        else:
+            values = {k: v for k, v in dict(row).items() if k[:4] != "flex"}
 
         # Construct the Python object
         return self.model_class(
@@ -851,14 +1006,14 @@ class Results(Sequence[AnyModel]):
 
     def __len__(self) -> int:
         """Get the number of matching objects."""
-        if not self._rows:
+        if self._row_idx >= self._row_count:
             # Fully materialized. Just count the objects.
             return len(self._objects)
 
         if self.query:
             # A slow query. Fall back to testing every object.
             count = 0
-            for obj in self:
+            for _obj in self:
                 count += 1
             return count
 
@@ -884,7 +1039,7 @@ class Results(Sequence[AnyModel]):
         if isinstance(index, slice) or index < 0:
             return list(self)[index]
 
-        if not self._rows and not self.sort:
+        if self._row_idx >= self._row_count and not self.sort:
             # Fully materialized and already in order. Just look up the
             # object.
             return self._objects[index]
@@ -1339,8 +1494,9 @@ class Database:
                         f"ALTER TABLE {table} ADD COLUMN {name} {typ.sql};\n"
                     )
 
-        with self.transaction() as tx:
-            tx.script(setup_sql)
+        if setup_sql:
+            with self.transaction() as tx:
+                tx.script(setup_sql)
 
     def _make_attribute_table(self, flex_table: str) -> None:
         """Create a table and associated index for flexible attributes
@@ -1437,48 +1593,81 @@ class Database:
                 sql_limit = limit
 
         table = model_cls._table
-        _from = table
-        if query.field_names & model_cls.other_db_fields:
-            _from += f" {model_cls.relation_join}"
-
-        # group by id to avoid duplicates when joining with the relation
-        sql = (
-            f"SELECT {table}.* "
-            f"FROM ({_from}) "
-            f"WHERE {where or 1} "
-            f"GROUP BY {table}.id "
+        has_filter_join = bool(query.field_names & model_cls.other_db_fields)
+        has_sort_join = bool(
+            order_by
+            and (
+                (sort.field_names & model_cls.other_db_fields)
+                - model_cls._getters().keys()
+            )
         )
 
-        if order_by:
-            # the sort field may exist in both 'items' and 'albums' tables
-            # (when they are joined), causing ambiguous column OperationalError
-            # if we try to order directly.
-            # Since the join is required only for filtering, we can filter in
-            # a subquery and order the result, which returns unique fields.
-            select = f"{table}.* FROM ({sql}) {table}"
-            if (
-                sort.field_names & model_cls.other_db_fields
-            ) - model_cls._getters().keys():
-                # only applies to db fields on the other model
-                select += f" {model_cls.relation_join}"
+        if not has_filter_join and not has_sort_join:
+            sql = f"SELECT {table}.* FROM {table}"
+            if where and where != "1":
+                sql += f" WHERE {where}"
+            if order_by:
+                sql += f" ORDER BY {order_by}"
+            if sql_limit is not None:
+                sql += f" LIMIT {sql_limit}"
+        else:
+            _from = (
+                f"{table} {model_cls.relation_join}"
+                if has_filter_join
+                else table
+            )
+            # group by id to avoid duplicates when joining with the relation
+            sql = (
+                f"SELECT {table}.* "
+                f"FROM ({_from}) "
+                f"WHERE {where or 1} "
+                f"GROUP BY {table}.id "
+            )
 
-            sql = f"SELECT {select} ORDER BY {order_by} "
+            if order_by:
+                select = f"{table}.* FROM ({sql}) {table}"
+                if has_sort_join:
+                    select += f" {model_cls.relation_join}"
+                sql = f"SELECT {select} ORDER BY {order_by} "
 
-        if sql_limit is not None:
-            sql += f"LIMIT {sql_limit}"
-
-        # Fetch flexible attributes for items matching the main query.
-        # Doing the per-item filtering in python is faster than issuing
-        # one query per item to sqlite.
-        flex_sql = (
-            "SELECT * "
-            f"FROM {model_cls._flex_table} "
-            f"WHERE entity_id IN (SELECT id FROM ({sql}))"
-        )
+            if sql_limit is not None:
+                sql += f"LIMIT {sql_limit}"
 
         with self.transaction() as tx:
             rows = tx.query(sql, subvals)
-            flex_rows = tx.query(flex_sql, subvals)
+            if not rows:
+                flex_rows: list[sqlite3.Row] = []
+            elif (not where or where == "1") and sql_limit is None:
+                # Fetching all rows: read flex table directly without a subquery.
+                flex_rows = tx.query(
+                    f"SELECT entity_id, key, value FROM {model_cls._flex_table}"
+                )
+            else:
+                # Fetch flex attributes by the already-resolved entity IDs
+                # instead of re-executing the full main query as a subquery.
+                id_col = rows[0].keys().index("id")
+                entity_ids = [row[id_col] for row in rows]
+                flex_table = model_cls._flex_table
+                if len(entity_ids) <= 900:
+                    placeholders = ",".join("?" * len(entity_ids))
+                    flex_rows = tx.query(
+                        f"SELECT entity_id, key, value FROM {flex_table} "
+                        f"WHERE entity_id IN ({placeholders})",
+                        entity_ids,
+                    )
+                else:
+                    flex_rows = []
+                    for i in range(0, len(entity_ids), 900):
+                        chunk = entity_ids[i : i + 900]
+                        placeholders = ",".join("?" * len(chunk))
+                        flex_rows.extend(
+                            tx.query(
+                                f"SELECT entity_id, key, value "
+                                f"FROM {flex_table} "
+                                f"WHERE entity_id IN ({placeholders})",
+                                chunk,
+                            )
+                        )
 
         return Results(
             model_cls,

@@ -346,16 +346,25 @@ class PathQuery(FieldQuery[bytes]):
         paths either exactly or by directory prefix. Handles case sensitivity
         appropriately using BYTELOWER for case-insensitive matches.
         """
+        dir_blob = self.dir_path
         if self.case_sensitive:
-            left, right = self.field, "?"
-        else:
-            left, right = f"BYTELOWER({self.field})", "BYTELOWER(?)"
+            if dir_blob and dir_blob[-1] < 0xFF:
+                upper_blob = dir_blob[:-1] + bytes([dir_blob[-1] + 1])
+                return (
+                    f"({self.field} = ? OR ({self.field} >= ? AND {self.field} < ?))",
+                    [self.pattern, dir_blob, upper_blob],
+                )
+            return f"({self.field} = ? OR substr({self.field}, 1, ?) = ?)", [
+                self.pattern,
+                len(dir_blob),
+                dir_blob,
+            ]
 
-        return f"({left} = {right}) || (substr({left}, 1, ?) = {right})", [
-            self.pattern,
-            len(dir_blob := self.dir_path),
-            dir_blob,
-        ]
+        left = f"BYTELOWER({self.field})"
+        return (
+            f"({left} = BYTELOWER(?) OR substr({left}, 1, ?) = BYTELOWER(?))",
+            [self.pattern, len(dir_blob), dir_blob],
+        )
 
     def __repr__(self) -> str:
         return (
