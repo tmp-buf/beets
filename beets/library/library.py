@@ -106,6 +106,8 @@ class Library(dbcore.Database):
         self.replacements = self.get_replacements()
         self._memotable = {}
         self._group_memotable = {}
+        self._album_cache: dict[int, Album | None] = {}
+        self._album_cache_rev: int = -1
 
     @contextmanager
     def music_dir_context(self) -> Iterator[Library]:
@@ -244,6 +246,18 @@ class Library(dbcore.Database):
         Return `None` if no match is found.
         """
         return self._get(Item, id_)
+
+    def _get_cached_album(self, album_id: int) -> Album | None:
+        """Return a revision-scoped cached read-only Album instance."""
+        rev = self.revision
+        if self._album_cache_rev != rev:
+            self._album_cache.clear()
+            self._album_cache_rev = rev
+        if album_id in self._album_cache:
+            return self._album_cache[album_id]
+        album = self._get(Album, album_id)
+        self._album_cache[album_id] = album
+        return album
 
     def get_album(self, item_or_id: Item | int) -> Album | None:
         """Given an album ID or an item associated with an album, return

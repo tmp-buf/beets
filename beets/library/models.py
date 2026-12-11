@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import operator
 import os
 import string
 import time
 from contextlib import suppress
-from functools import cached_property
+from functools import cached_property, lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Self, TypeVar
 
@@ -46,6 +47,14 @@ log = logging.getLogger("beets")
 AlbumOrItem = TypeVar("AlbumOrItem", "Album", "Item")
 
 
+@lru_cache(maxsize=128)
+def _parse_path_query(
+    query_str: str, model_cls: type[LibModel]
+) -> dbcore.Query:
+    query, _ = parse_query_string(query_str, model_cls)
+    return query
+
+
 class LibModel(dbcore.Model["Library"]):
     """Shared concrete functionality for Items and Albums."""
 
@@ -56,9 +65,12 @@ class LibModel(dbcore.Model["Library"]):
     path: bytes
     length: float
 
-    @cached_classproperty
-    def _fields(cls) -> dict[str, types.Type]:
-        return {f: TYPE_BY_FIELD[f] for f in sorted(cls._field_names)}
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        if "_field_names" in cls.__dict__:
+            cls._fields = {
+                f: TYPE_BY_FIELD[f] for f in sorted(cls._field_names)
+            }
 
     @cached_classproperty
     def _types(cls) -> dict[str, types.Type]:
@@ -83,7 +95,8 @@ class LibModel(dbcore.Model["Library"]):
 
     def _template_funcs(self) -> FieldTFuncs:
         funcs = DefaultTemplateFunctions(self, self._db).functions()
-        funcs.update(plugins.template_funcs())
+        if plugin_funcs := plugins.template_funcs():
+            funcs.update(plugin_funcs)
         return funcs
 
     def store(self, fields: Iterable[str] | None = None) -> None:
@@ -100,9 +113,10 @@ class LibModel(dbcore.Model["Library"]):
         raise NotImplementedError
 
     def add(self, lib: Library | None = None) -> None:
-        # super().add() calls self.store(), which sends `database_change`,
-        # so don't do it here
         super().add(lib)
+        self.db._memotable = {}
+        self.db._group_memotable = {}
+        plugins.send("database_change", lib=self.db, model=self)
 
     def __format__(self, spec: str) -> str:
         return self.evaluate_template(
@@ -203,15 +217,15 @@ class FormattedItemMapping(dbcore.db.FormattedMapping):
     ) -> None:
         # We treat album and item keys specially here,
         # so exclude transitive album keys from the model's keys.
-        super().__init__(item, included_keys=[], for_path=for_path)
+        super().__init__(item, included_keys=included_keys, for_path=for_path)
         self.included_keys = included_keys
-        self.model_keys = set(
-            # Performance note: this triggers a database query.
-            item.keys(computed=True, with_album=False)
-            if included_keys == self.ALL_KEYS
-            else included_keys
-        )
         self.item = item
+
+    @cached_property
+    def model_keys(self) -> set[str]:
+        if self._explicit_keys is not None:
+            return self._explicit_keys
+        return set(self.item.keys(computed=True, with_album=False))
 
     @cached_property
     def all_keys(self) -> set[str]:
@@ -234,18 +248,39 @@ class FormattedItemMapping(dbcore.db.FormattedMapping):
     def album(self) -> Album | None:
         return self.item._cached_album
 
+    def _has_album_key(self, album: Album, key: str) -> bool:
+        if self._explicit_keys is not None:
+            return key in self._explicit_keys
+        if key not in Album.item_keys and key in self.item._fields:
+            return False
+        return (
+            key in album._fields
+            or key in album._values_flex
+            or key in album._getters()
+        )
+
     def _get(self, key: str) -> str:
         """Get the value for a key, either from the album or the item.
 
         Raise a KeyError for invalid keys.
         """
-        if self.album and self.for_path and key in self.album_keys:
-            return self._get_formatted(self.album, key)
-        if key in self.model_keys:
+        if self.for_path:
+            album = self.album
+            if album and self._has_album_key(album, key):
+                return self._get_formatted(album, key)
+        if self._has_model_key(key):
             return self._get_formatted(self.model, key)
-        if self.album and key in self.album_keys:
-            return self._get_formatted(self.album, key)
+        if (album := self.album) and self._has_album_key(album, key):
+            return self._get_formatted(album, key)
         raise KeyError(key)
+
+    def __contains__(self, key: object) -> bool:
+        if not isinstance(key, str):
+            return False
+        if self._has_model_key(key):
+            return True
+        album = self.album
+        return bool(album and self._has_album_key(album, key))
 
     def __getitem__(self, key: str) -> str:
         """Get the value for a key.
@@ -333,6 +368,11 @@ class Album(LibModel):
         "year",
     }
 
+    _indices = (
+        dbcore.Index("idx_album_artist_album", ("albumartist", "album")),
+        dbcore.Index("idx_album_mb_albumid", ("mb_albumid",)),
+    )
+
     _search_fields = ("album", "albumartist", "genres")
 
     @cached_classproperty
@@ -372,15 +412,25 @@ class Album(LibModel):
         """The path to album's cover picture as pathlib.Path."""
         return Path(os.fsdecode(self.artpath)) if self.artpath else None
 
+    _base_getters: ClassVar[dict[str, Callable[[Any], object]]]
+    _merged_getters_cache: ClassVar[
+        tuple[int, dict[str, Callable[[Any], object]]] | None
+    ] = None
+
     @classmethod
     def _getters(cls) -> dict[str, Callable[[Self], object]]:
         # In addition to plugin-provided computed fields, also expose
         # the album's directory as `path`.
-        return {
-            **plugins.album_field_getters(),
-            "path": Album.item_dir,
-            "albumtotal": Album._albumtotal,
-        }
+        plugin_getters = plugins.album_field_getters()
+        if not plugin_getters:
+            return cls._base_getters
+        cache = cls._merged_getters_cache
+        pid = id(plugin_getters)
+        if cache is not None and cache[0] == pid:
+            return cache[1]
+        merged = {**plugin_getters, **cls._base_getters}
+        cls._merged_getters_cache = (pid, merged)
+        return merged
 
     def items(self) -> Results[Item]:  # type: ignore[override]
         """Return an iterable over the items associated with this
@@ -608,6 +658,27 @@ class Album(LibModel):
 
         plugins.send("art_set", album=self)
 
+    def add(self, lib: Library | None = None) -> None:
+        super().add(lib)
+        # Preserve Album.store(inherit=True) semantics if items already
+        # reference this album_id (indexed lookup, empty in the common case).
+        existing_items = list(self.items())
+        if existing_items:
+            track_updates = {
+                key: self[key]
+                for key in self.item_keys
+                if self[key] is not None
+            }
+            for key, value in self._values_flex.items():
+                if value is not None:
+                    track_updates[key] = value
+            if track_updates:
+                with self.db.transaction():
+                    for item in existing_items:
+                        for key, value in track_updates.items():
+                            item[key] = value
+                        item.store()
+
     def store(
         self, fields: Iterable[str] | None = None, inherit: bool = True
     ) -> None:
@@ -731,7 +802,11 @@ class Item(LibModel):
         "work",
         "work_disambig",
     }
-    _indices = (dbcore.Index("idx_item_album_id", ("album_id",)),)
+    _indices = (
+        dbcore.Index("idx_item_album_id", ("album_id",)),
+        dbcore.Index("idx_item_path", ("path",)),
+        dbcore.Index("idx_item_mb_trackid", ("mb_trackid",)),
+    )
 
     _search_fields = (
         "artist",
@@ -752,7 +827,13 @@ class Item(LibModel):
     # fields.
     # This excludes fields that represent audio data, such as `bitrate` or
     # `length`.
-    _media_tag_fields = set(MediaFile.fields()) & _field_names
+    _all_mediafile_fields: ClassVar[frozenset[str]] = frozenset(
+        MediaFile.fields()
+    )
+    _readonly_media_fields: ClassVar[frozenset[str]] = (
+        frozenset(MediaFile.readable_fields()) - _all_mediafile_fields
+    )
+    _media_tag_fields = set(_all_mediafile_fields) & _field_names
 
     _formatter = FormattedItemMapping
 
@@ -795,24 +876,47 @@ class Item(LibModel):
         DO NOT MODIFY!
         If you want a copy to modify, use :meth:`get_album`.
         """
-        if not self.__album and self._db:
-            self.__album = self._db.get_album(self)
-        elif self.__album:
-            self.__album.load()
-        return self.__album
+        db = self._db
+        if db is None:
+            return self.__album
+        album = self.__album
+        if album is not None:
+            if not album._dirty and db.revision == album._revision:
+                return album
+            album.load()
+            return album
+        album_id = self.album_id
+        if not album_id:
+            return None
+        album = db._get_cached_album(album_id)
+        self.__album = album
+        return album
 
     @_cached_album.setter
     def _cached_album(self, album: Album | None) -> None:
         self.__album = album
 
+    @staticmethod
+    def _is_singleton(item: Item) -> bool:
+        return item.album_id is None
+
+    _base_getters: ClassVar[dict[str, Callable[[Any], object]]]
+    _merged_getters_cache: ClassVar[
+        tuple[int, dict[str, Callable[[Any], object]]] | None
+    ] = None
+
     @classmethod
     def _getters(cls) -> dict[str, Callable[[Self], object]]:
-        return {
-            **plugins.item_field_getters(),
-            "singleton": lambda i: i.album_id is None,
-            "filesize": Item.try_filesize,  # In bytes.
-            "has_cover_art": Item.has_cover_art,
-        }
+        plugin_getters = plugins.item_field_getters()
+        if not plugin_getters:
+            return cls._base_getters
+        cache = cls._merged_getters_cache
+        pid = id(plugin_getters)
+        if cache is not None and cache[0] == pid:
+            return cache[1]
+        merged = {**plugin_getters, **cls._base_getters}
+        cls._merged_getters_cache = (pid, merged)
+        return merged
 
     def duplicates_query(self, fields: list[str]) -> dbcore.AndQuery:
         """Return a query for entities with same values in the given fields."""
@@ -839,7 +943,13 @@ class Item(LibModel):
 
         changed = super()._setitem(key, value)
 
-        if changed and key in MediaFile.fields():
+        if changed and (
+            key in self._all_mediafile_fields
+            or (
+                key in self._media_fields
+                and key not in self._readonly_media_fields
+            )
+        ):
             self.mtime = 0  # Reset mtime on dirty.
 
     def __getitem__(self, key: str) -> Any:
@@ -1253,7 +1363,7 @@ class Item(LibModel):
         for query_str, path_format in path_formats:
             if query_str == PF_KEY_DEFAULT:
                 continue
-            query, _ = parse_query_string(query_str, type(self))
+            query = _parse_path_query(query_str, type(self))
             if query.match(self):
                 # The query matches the item! Use the corresponding path
                 # format.
@@ -1317,6 +1427,8 @@ class DefaultTemplateFunctions:
     """
 
     _prefix = "tmpl_"
+    _static_funcs: ClassVar[dict[str, Callable[..., object]]]
+    _instance_func_names: ClassVar[tuple[tuple[str, str], ...]]
 
     @cached_classproperty
     def _func_names(cls) -> list[str]:
@@ -1339,9 +1451,9 @@ class DefaultTemplateFunctions:
         The keys are function names (as exposed in templates)
         and the values are Python functions.
         """
-        out = {}
-        for key in self._func_names:
-            out[key[len(self._prefix) :]] = getattr(self, key)
+        out = dict(self._static_funcs)
+        for name, attr in self._instance_func_names:
+            out[name] = getattr(self, attr)
         return out
 
     @staticmethod
@@ -1729,3 +1841,26 @@ class DefaultTemplateFunctions:
         if field in self.item:
             return trueval if trueval else self.item.formatted().get(field)
         return falseval
+
+
+Album._base_getters = {
+    "path": operator.methodcaller("item_dir"),
+    "albumtotal": operator.methodcaller("_albumtotal"),
+}
+Item._base_getters = {
+    "singleton": Item._is_singleton,
+    "filesize": operator.methodcaller("try_filesize"),  # In bytes.
+    "has_cover_art": operator.methodcaller("has_cover_art"),
+}
+DefaultTemplateFunctions._static_funcs = {
+    attr[len(DefaultTemplateFunctions._prefix) :]: val.__func__
+    for attr, val in DefaultTemplateFunctions.__dict__.items()
+    if attr.startswith(DefaultTemplateFunctions._prefix)
+    and isinstance(val, staticmethod)
+}
+DefaultTemplateFunctions._instance_func_names = tuple(
+    (attr[len(DefaultTemplateFunctions._prefix) :], attr)
+    for attr, val in DefaultTemplateFunctions.__dict__.items()
+    if attr.startswith(DefaultTemplateFunctions._prefix)
+    and not isinstance(val, staticmethod)
+)

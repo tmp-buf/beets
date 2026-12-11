@@ -112,7 +112,8 @@ def print_(*strings: str, end: str = "\n") -> None:
     if hasattr(sys.stdout, "buffer"):
         out = txt.encode(_out_encoding(), "replace")
         sys.stdout.buffer.write(out)
-        sys.stdout.buffer.flush()
+        if sys.stdout.isatty():
+            sys.stdout.buffer.flush()
     else:
         # In our test harnesses (e.g., DummyOut), sys.stdout.buffer
         # does not exist. We instead just record the text string.
