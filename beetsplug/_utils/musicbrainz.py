@@ -10,12 +10,14 @@ logic throughout the codebase.
 
 from __future__ import annotations
 
-import operator
+import copy
 import re
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass, field
-from functools import cached_property, singledispatchmethod, wraps
+from functools import cached_property, wraps
 from http import HTTPStatus
-from itertools import groupby, starmap
+from itertools import starmap
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -28,9 +30,10 @@ from typing import (
     Unpack,
 )
 
-from requests_ratelimiter import LimiterMixin
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
-from beets import config, logging
+from beets import config, logging, plugins
 
 from .requests import BeetsHTTPError, RequestHandler, TimeoutAndRetrySession
 
@@ -77,8 +80,98 @@ RECORDING_INCLUDES = [
 ]
 
 
-class LimiterTimeoutSession(LimiterMixin, TimeoutAndRetrySession):
-    """HTTP session that enforces rate limits."""
+_CORE_RELEASE_INCLUDES = [
+    "artists",
+    "media",
+    "recordings",
+    "release-groups",
+    "labels",
+    "artist-credits",
+    "recording-level-rels",
+    "work-rels",
+    "work-level-rels",
+    "artist-rels",
+    "isrcs",
+    "release-rels",
+]
+
+_LIMITER_SESSION_CLS: type[Any] | None = None
+
+
+def _get_limiter_session_cls() -> type[Any]:
+    global _LIMITER_SESSION_CLS
+    if _LIMITER_SESSION_CLS is None:
+        from requests_ratelimiter import LimiterMixin
+
+        class LimiterTimeoutSession(LimiterMixin, TimeoutAndRetrySession):
+            """HTTP session enforcing MusicBrainz rate limits."""
+
+            def setup_adapter(self) -> None:
+                retry = Retry(
+                    total=6,
+                    backoff_factor=0.5,
+                    status_forcelist=[
+                        HTTPStatus.INTERNAL_SERVER_ERROR,
+                        HTTPStatus.BAD_GATEWAY,
+                        HTTPStatus.SERVICE_UNAVAILABLE,
+                        HTTPStatus.GATEWAY_TIMEOUT,
+                        HTTPStatus.TOO_MANY_REQUESTS,
+                    ],
+                )
+                adapter = HTTPAdapter(max_retries=retry)
+                self.mount("https://", adapter)
+                self.mount("http://", adapter)
+
+        _LIMITER_SESSION_CLS = LimiterTimeoutSession
+    return _LIMITER_SESSION_CLS
+
+
+def _normalize_value(data: Any) -> Any:
+    """Fast recursive normalization for MusicBrainz JSON responses."""
+    t = type(data)
+    if t is dict or isinstance(data, dict):
+        output_data: dict[str, Any] = {}
+        for k, v in data.items():
+            if k == "relations":
+                if v:
+                    grouped: dict[str, list[dict[str, Any]]] = {}
+                    for item in v:
+                        target_type = item.get("target-type")
+                        rel: dict[str, Any] = {}
+                        for rk, rv in item.items():
+                            if rk == "target-type":
+                                continue
+                            nrk = rk.replace("-", "_") if "-" in rk else rk
+                            rvt = type(rv)
+                            rel[nrk] = (
+                                _normalize_value(rv)
+                                if (rvt is dict or rvt is list)
+                                else rv
+                            )
+                        key = (
+                            f"{target_type.replace('-', '_')}_relations"
+                            if target_type
+                            else "None_relations"
+                        )
+                        bucket = grouped.get(key)
+                        if bucket is None:
+                            grouped[key] = [rel]
+                        else:
+                            bucket.append(rel)
+                    output_data.update(grouped)
+            else:
+                nk = k.replace("-", "_") if "-" in k else k
+                vt = type(v)
+                output_data[nk] = (
+                    _normalize_value(v) if (vt is dict or vt is list) else v
+                )
+        return output_data
+    if t is list or isinstance(data, list):
+        return [
+            _normalize_value(i) if (type(i) is dict or type(i) is list) else i
+            for i in data
+        ]
+    return data
 
 
 Entity = Literal[
@@ -591,6 +684,13 @@ class MusicBrainzAPI(RequestHandler):
 
     api_host: str = field(init=False)
     rate_limit: float = field(init=False)
+    _cache: OrderedDict[Any, JSONDict] = field(
+        init=False, default_factory=OrderedDict, repr=False
+    )
+    _cache_lock: threading.Lock = field(
+        init=False, default_factory=threading.Lock, repr=False
+    )
+    _CACHE_MAXSIZE: ClassVar[int] = 256
 
     def __post_init__(self) -> None:
         mb_config = config["musicbrainz"]
@@ -619,7 +719,12 @@ class MusicBrainzAPI(RequestHandler):
         return f"{self.api_host}/ws/2"
 
     def create_session(self) -> requests.Session:
-        return LimiterTimeoutSession(per_second=self.rate_limit)
+        return _get_limiter_session_cls()(per_second=self.rate_limit)
+
+    def clear_cache(self) -> None:
+        """Clear the in-memory lookup response cache."""
+        with self._cache_lock:
+            self._cache.clear()
 
     def request(self, *args, **kwargs) -> requests.Response:
         """Ensure all requests specify JSON response format by default."""
@@ -648,7 +753,20 @@ class MusicBrainzAPI(RequestHandler):
     def _lookup(
         self, entity: Entity, id_: str, **kwargs: Unpack[LookupKwargs]
     ) -> Any:
-        return self._get_resource(f"{entity}/{id_}", **kwargs)
+        includes = kwargs.get("includes")
+        cache_key = (entity, id_, tuple(includes) if includes else ())
+        with self._cache_lock:
+            cached = self._cache.get(cache_key)
+            if cached is not None:
+                self._cache.move_to_end(cache_key)
+                return copy.deepcopy(cached)
+
+        result = self._get_resource(f"{entity}/{id_}", **kwargs)
+        with self._cache_lock:
+            self._cache[cache_key] = copy.deepcopy(result)
+            if len(self._cache) > self._CACHE_MAXSIZE:
+                self._cache.popitem(last=False)
+        return result
 
     def _browse(self, entity: Entity, **kwargs) -> list[Any]:
         normalised_entity = entity.replace("-", "_")
@@ -693,9 +811,46 @@ class MusicBrainzAPI(RequestHandler):
         normalised_entity = entity.replace("-", "_")
         return self._get_resource(entity, **kwargs)[f"{normalised_entity}s"]
 
+    @staticmethod
+    def _default_release_includes() -> list[str]:
+        """Build release includes dynamically, omitting unused heavy relations."""
+        has_extract_listeners = bool(
+            plugins.BeetsPlugin.listeners.get("mb_album_extract")
+            or plugins.BeetsPlugin.listeners.get("mb_track_extract")
+        )
+        if has_extract_listeners:
+            return list(RELEASE_INCLUDES)
+
+        includes = list(_CORE_RELEASE_INCLUDES)
+        mb_cfg = config["musicbrainz"]
+        try:
+            want_genres = bool(mb_cfg["genres"].get())
+        except Exception:
+            want_genres = False
+        if want_genres:
+            includes.extend(("genres", "tags"))
+
+        try:
+            ext_ids = mb_cfg["external_ids"].get()
+            want_urls = isinstance(ext_ids, dict) and any(ext_ids.values())
+        except Exception:
+            want_urls = False
+        if want_urls:
+            includes.append("url-rels")
+
+        try:
+            want_aliases = bool(config["import"]["languages"].as_str_seq())
+        except Exception:
+            want_aliases = False
+        if want_aliases:
+            includes.append("aliases")
+
+        return includes
+
     def get_release(self, id_: str, **kwargs: Unpack[LookupKwargs]) -> Release:
         """Retrieve a release by its MusicBrainz ID."""
-        kwargs.setdefault("includes", RELEASE_INCLUDES)
+        if "includes" not in kwargs:
+            kwargs["includes"] = self._default_release_includes()
         return self._lookup("release", id_, **kwargs)
 
     def get_recording(
@@ -738,58 +893,10 @@ class MusicBrainzAPI(RequestHandler):
         """
         return self._browse("release-group", **kwargs)
 
-    @singledispatchmethod
     @classmethod
     def _normalize_data(cls, data: Any) -> Any:
-        """Normalize MusicBrainz relation structures into easier-to-use shapes.
-
-        This default handler is a no-op that returns non-container values
-        unchanged. Specialized handlers for sequences and mappings perform the
-        actual transformations described below.
-        """
-        return data
-
-    @_normalize_data.register(list)
-    @classmethod
-    def _(cls, data: list[Any]) -> list[Any]:
-        """Apply normalization to each element of a sequence recursively.
-
-        Sequences received from the MusicBrainz API may contain nested mappings
-        that require transformation. This handler maps the normalization step
-        over the sequence and preserves order.
-        """
-        return [cls._normalize_data(i) for i in data]
-
-    @_normalize_data.register(dict)
-    @classmethod
-    def _(cls, data: JSONDict) -> JSONDict:
-        """Transform mappings by regrouping relationships and normalizing keys.
-
-        When a mapping contains a generic 'relations' list, entries are grouped
-        by their 'target-type' and placed under keys like
-        '<target-type>_relations' with the 'target-type' field removed from each
-        entry. All other mapping keys have hyphens converted to underscores and
-        their values are normalized recursively to ensure a consistent shape
-        throughout the payload.
-        """
-        output_data = {}
-        for k, v in list(data.items()):
-            if k == "relations":
-                get_target_type = operator.methodcaller("get", "target-type")
-                for target_type, group in groupby(
-                    sorted(v, key=get_target_type), get_target_type
-                ):
-                    relations = [
-                        {k: v for k, v in item.items() if k != "target-type"}
-                        for item in group
-                    ]
-                    normalized_target_type = target_type.replace("-", "_")
-                    output_data[f"{normalized_target_type}_relations"] = (
-                        cls._normalize_data(relations)
-                    )
-            else:
-                output_data[k.replace("-", "_")] = cls._normalize_data(v)
-        return output_data
+        """Normalize MusicBrainz relation structures into easier-to-use shapes."""
+        return _normalize_value(data)
 
 
 class MusicBrainzAPIMixin:

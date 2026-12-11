@@ -8,8 +8,10 @@ implemented as plugins.
 from __future__ import annotations
 
 import abc
+import queue
 import re
-from concurrent.futures import ThreadPoolExecutor, as_completed
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from functools import cache, cached_property, wraps
 from typing import (
@@ -21,8 +23,6 @@ from typing import (
     TypeVar,
 )
 
-import requests
-import unidecode
 from confuse import NotFoundError
 
 from beets import config, logging
@@ -82,33 +82,68 @@ def _yield_from_plugins(
 ) -> Callable[..., Iterator[Ret]]:
     method_name = func.__name__
 
-    def materialize(
-        plugin: MetadataSourcePlugin, method_name: str, *args, **kwargs
-    ) -> list[Ret]:
-        method = getattr(plugin, method_name)
-        return list(method(*args, **kwargs))
-
     @wraps(func)
     def wrapper(*args, **kwargs) -> Iterator[Ret]:
-        # Run plugin methods concurrently for faster I/O-bound lookups.
-        with ThreadPoolExecutor() as executor:
-            futures = {
-                executor.submit(
-                    # Evaluate iterator with list such that results are ready when
-                    # future.result() is called.
-                    materialize,
-                    plugin,
-                    method_name,
-                    *args,
-                    **kwargs,
-                ): plugin
-                for plugin in find_metadata_source_plugins()
-            }
+        plugins = list(find_metadata_source_plugins())
+        if not plugins:
+            return
 
-            for future in as_completed(futures):
-                plugin = futures[future]
-                with maybe_handle_plugin_error(plugin, method_name):
-                    yield from filter(None, future.result())
+        # Fast path for the common single-plugin case (e.g. MusicBrainz only):
+        # stream lazily with no ThreadPoolExecutor overhead so consumers can
+        # stop early without fetching remaining candidates.
+        if len(plugins) == 1:
+            plugin = plugins[0]
+            with maybe_handle_plugin_error(plugin, method_name):
+                for item in getattr(plugin, method_name)(*args, **kwargs):
+                    if item is not None:
+                        yield item
+            return
+
+        # Multiple plugins: run concurrently and stream results as they arrive,
+        # signaling workers to stop early if the consumer breaks out of the loop.
+        done_sentinel = object()
+        result_queue: queue.Queue[
+            tuple[MetadataSourcePlugin, object, BaseException | None]
+        ] = queue.Queue()
+        cancel = threading.Event()
+
+        def stream_plugin(plugin: MetadataSourcePlugin) -> None:
+            try:
+                it = iter(getattr(plugin, method_name)(*args, **kwargs))
+                try:
+                    for item in it:
+                        if cancel.is_set():
+                            break
+                        if item is not None:
+                            result_queue.put((plugin, item, None))
+                finally:
+                    close = getattr(it, "close", None)
+                    if callable(close):
+                        close()
+            except Exception as exc:
+                result_queue.put((plugin, done_sentinel, exc))
+            else:
+                result_queue.put((plugin, done_sentinel, None))
+
+        executor = ThreadPoolExecutor()
+        try:
+            with executor:
+                for plugin in plugins:
+                    executor.submit(stream_plugin, plugin)
+
+                remaining = len(plugins)
+                while remaining > 0:
+                    plugin, item, exc = result_queue.get()
+                    if exc is not None:
+                        remaining -= 1
+                        with maybe_handle_plugin_error(plugin, method_name):
+                            raise exc
+                    elif item is done_sentinel:
+                        remaining -= 1
+                    else:
+                        yield item  # type: ignore[misc]
+        finally:
+            cancel.set()
 
     return wrapper
 
@@ -404,7 +439,12 @@ class SearchApiMetadataSourcePlugin(
         raise NotImplementedError
 
     def _search_api(
-        self, query_type: QueryType, query: str, filters: dict[str, str]
+        self,
+        query_type: QueryType,
+        query: str,
+        filters: dict[str, str],
+        *,
+        limit: int | None = None,
     ) -> Sequence[R]:
         """Run shared provider search orchestration and return ID-bearing results.
 
@@ -413,14 +453,20 @@ class SearchApiMetadataSourcePlugin(
         failure handling.
         """
         if self.config["search_query_ascii"].get():
+            import unidecode
+
             query = unidecode.unidecode(query)
 
         if not query and not filters:
             self._log.debug("Skipping search with empty query and filters")
             return ()
 
-        limit = self.config["search_limit"].get(int)
-        params = SearchParams(query_type, query, filters, limit)
+        effective_limit = (
+            self.config["search_limit"].get(int) if limit is None else limit
+        )
+        params = SearchParams(query_type, query, filters, effective_limit)
+
+        import requests
 
         self._log.debug("Searching for '{}' with {}", query, filters)
         try:
