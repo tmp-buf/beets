@@ -106,6 +106,8 @@ def parse_release_date(
 
 
 class DiscogsPlugin(SearchApiMetadataSourcePlugin[IDResponse]):
+    discogs_client: Client
+
     def __init__(self) -> None:
         super().__init__()
         self.config.add(
@@ -130,7 +132,14 @@ class DiscogsPlugin(SearchApiMetadataSourcePlugin[IDResponse]):
         self.config["apikey"].redact = True
         self.config["apisecret"].redact = True
         self.config["user_token"].redact = True
-        self.setup()
+
+    def __getattr__(self, name: str) -> Client:
+        # Authenticate on first use so non-import commands never prompt.
+        if name == "discogs_client":
+            self.setup()
+            if "discogs_client" in self.__dict__:
+                return self.__dict__["discogs_client"]
+        raise AttributeError(name)
 
     @cached_property
     def extra_discogs_field_by_tag(self) -> dict[str, str]:
