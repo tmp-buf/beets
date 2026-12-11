@@ -9,12 +9,21 @@ from enum import IntEnum
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple, TypeVar
 
-import lap
-import numpy as np
-
 from beets import config, logging, metadata_plugins, plugins
 
-from .distance import VA_ARTISTS, distance, track_distance
+from .distance import (
+    VA_ARTISTS,
+    Distance,
+    _norm_basic,
+    distance,
+    extract_feat_guest,
+    get_track_length_grace,
+    get_track_length_max,
+    normalize_isrcs,
+    prepare_string,
+    prepared_string_dist,
+    track_distance,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -22,7 +31,6 @@ if TYPE_CHECKING:
     from beets.autotag import Source
     from beets.library import Album, Item
 
-    from .distance import Distance
     from .hooks import AlbumInfo, Info, TrackInfo
 
     JSONDict = dict[str, Any]
@@ -51,7 +59,10 @@ class Recommendation(IntEnum):
 
 
 def assign_items(
-    items: Sequence[Item], tracks: Sequence[TrackInfo]
+    items: Sequence[Item],
+    tracks: Sequence[TrackInfo],
+    *,
+    incl_artist: bool = False,
 ) -> tuple[list[tuple[Item, TrackInfo]], list[Item], list[TrackInfo]]:
     """Given a list of Items and a list of TrackInfo objects, find the
     best mapping between them. Returns a mapping from Items to TrackInfo
@@ -60,10 +71,167 @@ def assign_items(
     of objects of the two types.
     """
     log.debug("Computing track assignment...")
-    # Construct the cost matrix.
-    costs = [[float(track_distance(i, t)) for t in tracks] for i in items]
+    import lap
+    import numpy as np
+
+    # Pre-extract item and track metadata once (O(N + M)) and compute scalar
+    # costs directly without allocating N*M temporary Distance objects.
+    weights = Distance._weights
+    w_length = weights["track_length"]
+    w_title = weights["track_title"]
+    w_artist = weights["track_artist"]
+    w_index = weights["track_index"]
+    w_track_id = weights["track_id"]
+    w_isrc = weights.get("isrc", 2.0)
+    w_medium = weights["medium"]
+    w_data_source = weights["data_source"]
+    grace = get_track_length_grace()
+    length_max = get_track_length_max()
+    multi_source = len(metadata_plugins.find_metadata_source_plugins()) > 1
+
+    item_data = []
+    for i in items:
+        i_stripped, i_guest = extract_feat_guest(i.title)
+        i_artist = i.artist or ""
+        i_artist_low = i_artist.lower()
+        item_data.append(
+            (
+                i.length,
+                prepare_string(i.title),
+                prepare_string(i_stripped) if i_guest else None,
+                i_guest,
+                prepare_string(i_artist)
+                if incl_artist and i_artist_low not in VA_ARTISTS
+                else None,
+                _norm_basic(i_artist) if i_artist else "",
+                i.track,
+                i.mb_trackid,
+                i.mb_releasetrackid,
+                normalize_isrcs(i.get("isrc")),
+                i.disc,
+                i.get("data_source"),
+            )
+        )
+
+    track_data = []
+    for t in tracks:
+        t_stripped, t_guest = extract_feat_guest(t.title)
+        t_artist = t.artist or ""
+        track_data.append(
+            (
+                t.length,
+                prepare_string(t.title),
+                prepare_string(t_stripped) if t_guest else None,
+                t_guest,
+                prepare_string(t_artist) if incl_artist and t_artist else None,
+                _norm_basic(t_artist) if t_artist else "",
+                t.index,
+                t.medium_index,
+                t.track_id,
+                t.release_track_id,
+                normalize_isrcs(t.get("isrc")),
+                t.medium,
+                t.data_source,
+                metadata_plugins.get_penalty(t.data_source),
+            )
+        )
+
+    costs = []
+    for (
+        i_len,
+        i_title,
+        i_title_nofeat,
+        i_guest,
+        i_artist_prep,
+        i_artist_norm,
+        i_track,
+        i_mb_tid,
+        i_mb_rtid,
+        i_isrcs,
+        i_disc,
+        i_ds,
+    ) in item_data:
+        row = []
+        for (
+            t_len,
+            t_title,
+            t_title_nofeat,
+            t_guest,
+            t_artist_prep,
+            t_artist_norm,
+            t_index,
+            t_mindex,
+            t_tid,
+            t_rtid,
+            t_isrcs,
+            t_medium,
+            t_ds,
+            t_ds_pen,
+        ) in track_data:
+            p_it = (
+                i_title_nofeat
+                if (i_guest and t_artist_norm and i_guest in t_artist_norm)
+                else i_title
+            )
+            p_tt = (
+                t_title_nofeat
+                if (t_guest and i_artist_norm and t_guest in i_artist_norm)
+                else t_title
+            )
+            raw = prepared_string_dist(p_it, p_tt) * w_title
+            max_d = w_title
+
+            if i_artist_prep is not None and t_artist_prep is not None:
+                raw += (
+                    prepared_string_dist(i_artist_prep, t_artist_prep)
+                    * w_artist
+                )
+                max_d += w_artist
+
+            if t_len:
+                diff = abs(i_len - t_len) - grace
+                if diff > 0.0 and length_max:
+                    if diff > length_max:
+                        diff = length_max
+                    raw += (diff / length_max) * w_length
+                max_d += w_length
+
+            if t_index and i_track:
+                if i_track != t_mindex and i_track != t_index:
+                    raw += w_index
+                max_d += w_index
+
+            if i_mb_tid:
+                if i_mb_tid != t_tid:
+                    raw += w_track_id
+                max_d += w_track_id
+
+            if i_mb_rtid and t_rtid:
+                if i_mb_rtid != t_rtid:
+                    raw += w_track_id
+                max_d += w_track_id
+
+            if i_isrcs and t_isrcs:
+                if i_isrcs.isdisjoint(t_isrcs):
+                    raw += w_isrc
+                max_d += w_isrc
+
+            if t_medium and i_disc:
+                if i_disc != t_medium:
+                    raw += w_medium
+                max_d += w_medium
+
+            if i_ds != t_ds and (i_ds or multi_source):
+                raw += t_ds_pen * w_data_source
+                max_d += w_data_source
+
+            row.append(raw / max_d if max_d else 0.0)
+        costs.append(row)
+
     # Assign items to tracks
-    _, _, assigned_item_idxs = lap.lapjv(np.array(costs), extend_cost=True)
+    _, _, assigned_item_idxs = lap.lapjv(
+        np.array(costs, dtype=np.float64), extend_cost=True
+    )
     log.debug("...done.")
 
     # Each item in `assigned_item_idxs` list corresponds to a track in the
@@ -308,8 +476,9 @@ def _recommendation(
         for track_dist in min_dist.tracks.values():
             keys.update(list(track_dist.keys()))
     max_rec_view = config["match"]["max_rec"]
+    max_rec_keys = set(max_rec_view.keys())
     for key in keys:
-        if key in list(max_rec_view.keys()):
+        if key in max_rec_keys:
             max_rec = max_rec_view[key].as_choice(
                 {
                     "strong": Recommendation.strong,
@@ -328,9 +497,29 @@ def _sort_candidates(candidates: Iterable[AnyMatch]) -> Sequence[AnyMatch]:
     return sorted(candidates, key=lambda match: match.distance)
 
 
+def _can_early_stop(match: AlbumMatch | TrackMatch) -> bool:
+    """Return True when `match` is strong enough to stop fetching more candidates."""
+    if config["import"]["timid"]:
+        return False
+    if _recommendation([match]) != Recommendation.strong:
+        return False
+
+    # Do not short-circuit if a user-configured preference penalized this match,
+    # since a subsequent candidate may satisfy that preference.
+    preferred = config["match"]["preferred"]
+    penalties = match.distance._penalties
+    if preferred["countries"].as_str_seq() and any(
+        penalties.get("country", ())
+    ):
+        return False
+    if preferred["media"].as_str_seq() and any(penalties.get("media", ())):
+        return False
+    return not (preferred["original_year"] and any(penalties.get("year", ())))
+
+
 def _add_candidate(
     source: Source, results: Candidates[AlbumMatch], info: AlbumInfo
-) -> None:
+) -> AlbumMatch | None:
     """Given a candidate AlbumInfo object, attempt to add the candidate
     to the output dictionary of AlbumMatch objects. This involves
     checking the track count, ordering the items, checking for
@@ -344,23 +533,23 @@ def _add_candidate(
     # Discard albums with zero tracks.
     if not info.tracks:
         log.debug("No tracks.")
-        return
+        return None
 
     # Prevent duplicates.
     if info.album_id and info.identifier in results:
         log.debug("Duplicate.")
-        return
+        return None
 
     # Discard matches without required tags.
     required_tags = config["match"]["required"].as_str_seq()
     for req_tag in required_tags:
         if getattr(info, req_tag) is None:
             log.debug("Ignored. Missing required tag: {}", req_tag)
-            return
+            return None
 
     # Find mapping between the items and the track info.
     item_info_pairs, extra_items, extra_tracks = assign_items(
-        source.items, info.tracks
+        source.items, info.tracks, incl_artist=info.va
     )
 
     # Get the change distance.
@@ -372,12 +561,14 @@ def _add_candidate(
     for penalty in ignored_tags:
         if penalty in penalties:
             log.debug("Ignored. Penalty: {}", penalty)
-            return
+            return None
 
     log.debug("Success. Distance: {}", dist)
-    results[info.identifier] = AlbumMatch(
+    match = AlbumMatch(
         dist, info, dict(item_info_pairs), extra_items, extra_tracks
     )
+    results[info.identifier] = match
+    return match
 
 
 def tag_album(
@@ -437,17 +628,45 @@ def tag_album(
         if not (search_artist and search_name):
             # No explicit search terms -- use current metadata.
             search_artist, search_name = source.artist, source.name
+        if not search_artist and not search_name:
+            # Untagged files: try inferring artist/album from directory names.
+            from .source import infer_album_from_paths
+
+            inferred_artist, inferred_album, _ = infer_album_from_paths(
+                [i.path for i in source.items if i.path]
+            )
+            if inferred_artist or inferred_album:
+                search_artist = inferred_artist
+                search_name = inferred_album
+                log.debug(
+                    "Inferred search terms from path: {} - {}",
+                    search_artist,
+                    search_name,
+                )
         log.debug("Search terms: {} - {}", search_artist, search_name)
 
         # Is this album likely to be a "various artist" release?
         va_likely = source.va_likely or (search_artist.lower() in VA_ARTISTS)
         log.debug("Album might be VA: {}", va_likely)
 
-        # Get the results from the data sources.
-        for matched_candidate in metadata_plugins.candidates(
+        # Get the results from the data sources, stopping early on a strong
+        # match when not in timid mode to avoid unnecessary API lookups.
+        cand_stream = metadata_plugins.candidates(
             source.items, search_artist, search_name, va_likely
-        ):
-            _add_candidate(source, candidates, matched_candidate)
+        )
+        try:
+            for matched_candidate in cand_stream:
+                match = _add_candidate(source, candidates, matched_candidate)
+                if match is not None and _can_early_stop(match):
+                    log.debug(
+                        "Strong candidate found (distance {}); stopping search.",
+                        match.distance,
+                    )
+                    break
+        finally:
+            close = getattr(cand_stream, "close", None)
+            if callable(close):
+                close()
 
     log.debug("Evaluating {} candidates.", len(candidates))
     # Sort and get the recommendation.
@@ -502,11 +721,24 @@ def tag_item(
     log.debug("Item search terms: {} - {}", search_artist, search_name)
 
     # Get and evaluate candidate metadata.
-    for track_info in metadata_plugins.item_candidates(
+    item_stream = metadata_plugins.item_candidates(
         item, search_artist, search_name
-    ):
-        dist = track_distance(item, track_info, incl_artist=True)
-        candidates[track_info.identifier] = TrackMatch(dist, track_info, item)
+    )
+    try:
+        for track_info in item_stream:
+            dist = track_distance(item, track_info, incl_artist=True)
+            match = TrackMatch(dist, track_info, item)
+            candidates[track_info.identifier] = match
+            if _can_early_stop(match):
+                log.debug(
+                    "Strong track candidate found (distance {}); stopping search.",
+                    dist,
+                )
+                break
+    finally:
+        close = getattr(item_stream, "close", None)
+        if callable(close):
+            close()
 
     # Sort by distance and return with recommendation.
     log.debug("Found {} candidates.", len(candidates))
