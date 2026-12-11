@@ -1499,6 +1499,47 @@ MULTIDISC_PATTERNS = [
 ]
 
 
+# "1. Title", "02 - Title", "3_Title": disc folders numbered without a marker.
+_NUMBERED_DISC_RE = re.compile(r"^0*([1-9]\d?)[.\s_)-]")
+
+
+def _album_tag(path: AnyStr) -> str | None:
+    """Return the album tag of an audio file, or None if it isn't audio."""
+    try:
+        return mediafile.MediaFile(util.syspath(path)).album or ""
+    except (mediafile.UnreadableFileError, OSError):
+        return None
+
+
+def _first_album_tag(dirpath: AnyStr) -> str | None:
+    try:
+        names = sorted(os.listdir(dirpath))
+    except OSError:
+        return None
+    for name in names:
+        if (tag := _album_tag(os.path.join(dirpath, name))) is not None:
+            return tag
+    return None
+
+
+def _numbered_discs_share_album(
+    root: AnyStr, dirs: Sequence[AnyStr], files: Sequence[AnyStr]
+) -> bool:
+    """True if `dirs` are numbered 1..N (N >= 2), `root` holds no audio of
+    its own, and every subdir's first track carries the same album tag.
+    """
+    nums = sorted(
+        int(m[1]) if (m := _NUMBERED_DISC_RE.match(os.fsdecode(d))) else 0
+        for d in dirs
+    )
+    if len(nums) < 2 or nums != list(range(1, len(nums) + 1)):
+        return False
+    if any(_album_tag(os.path.join(root, f)) is not None for f in files):
+        return False
+    albums = {_first_album_tag(os.path.join(root, d)) for d in dirs}
+    return len(albums) == 1 and bool(next(iter(albums)))
+
+
 def is_subdir_of_any_in_list(path: AnyStr, dirs: list[AnyStr]) -> bool:
     """Returns True if path os a subdirectory of any directory in dirs
     (a list). In other case, returns False.
@@ -1599,6 +1640,15 @@ def albums_in_dir(path: AnyStr) -> Iterable[tuple[list[AnyStr], list[AnyStr]]]:
                 # prefix as this one, followed by a digit.
                 collapse_pat = get_numbered_variant_pattern(match[1])
                 break
+
+        # Disc folders numbered "01. Title", "02. Title" (no disc marker)
+        # that share one album tag are also a single multi-disc album.
+        if (
+            not start_collapsing
+            and dirs
+            and _numbered_discs_share_album(root, dirs, files)
+        ):
+            start_collapsing = True
 
         # If either of the above heuristics indicated that this is the
         # beginning of a multi-disc album, initialize the collapsed
