@@ -655,6 +655,8 @@ class ImportTask(BaseImportTask):
         # Save the original paths of all items for deletion and pruning
         # in the next step (finalization).
         self.old_paths: list[util.PathBytes] = [item.path for item in items]
+        moved_item_dir: util.PathBytes | None = None
+        art_operation: util.MoveOperation | None = operation
         for item in items:
             if operation is not None:
                 # In copy and link modes, treat re-imports specially:
@@ -666,21 +668,32 @@ class ImportTask(BaseImportTask):
                     and self.replaced_items[item]
                     and session.lib.contains(item.filepath)
                 ):
-                    item.move()
+                    item.move(with_album=False, store=False)
+                    art_operation = util.MoveOperation.MOVE
                     # We moved the item, so remove the
                     # now-nonexistent file from old_paths.
                     self.old_paths.remove(old_path)
                 else:
                     # A normal import. Just copy files and keep track of
                     # old paths.
-                    item.move(operation)
+                    item.move(operation, with_album=False, store=False)
+                if moved_item_dir is None and item.path != old_path:
+                    moved_item_dir = os.path.dirname(item.path)
 
             if write and (self.apply or self.choice_flag == Action.RETAG):
                 item.try_write()
 
         with session.lib.transaction():
-            for item in self.imported_items():
+            for item in items:
                 item.store()
+            if (
+                art_operation is not None
+                and self.is_album
+                and hasattr(self, "album")
+                and self.album.artpath
+            ):
+                self.album.move_art(art_operation, item_dir=moved_item_dir)
+                self.album.store(inherit=False)
 
         plugins.send("import_task_files", session=session, task=self)
 
@@ -700,7 +713,7 @@ class ImportTask(BaseImportTask):
                 #   and we can move this into `self.apply_metadata`, just like
                 #   is done for tracks.
                 self.match.apply_album_metadata(self.album)
-                self.album.store()
+                self.album.store(inherit=False)
 
             self.reimport_metadata(lib)
 
