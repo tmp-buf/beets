@@ -88,6 +88,73 @@ class PluginImportError(ImportError):
 # Managing the plugins themselves.
 
 
+_template_cache_version = 0
+_EMPTY_DICT: dict[str, Any] = {}
+
+
+def _bump_template_cache() -> None:
+    global _template_cache_version
+    _template_cache_version += 1
+
+
+class _VersionedDict(dict[str, Any]):
+    """Dictionary that invalidates plugin template caches on mutation."""
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        super().__setitem__(key, value)
+        _bump_template_cache()
+
+    def __delitem__(self, key: str) -> None:
+        super().__delitem__(key)
+        _bump_template_cache()
+
+    def clear(self) -> None:
+        if self:
+            super().clear()
+            _bump_template_cache()
+
+    def pop(self, *args: Any) -> Any:
+        res = super().pop(*args)
+        _bump_template_cache()
+        return res
+
+    def popitem(self) -> tuple[str, Any]:
+        res = super().popitem()
+        _bump_template_cache()
+        return res
+
+    def setdefault(self, key: str, default: Any = None) -> Any:
+        if key not in self:
+            _bump_template_cache()
+        return super().setdefault(key, default)
+
+    def update(self, *args: Any, **kwargs: Any) -> None:
+        super().update(*args, **kwargs)
+        _bump_template_cache()
+
+
+class _VersionedDictAttr:
+    """Descriptor storing a _VersionedDict per plugin instance."""
+
+    def __set_name__(self, owner: type[Any], name: str) -> None:
+        self.name = name
+        self.private_name = f"_{name}"
+
+    def __get__(self, instance: Any, owner: type[Any] | None = None) -> Any:
+        if instance is None:
+            return getattr(BeetsPluginMeta, self.name)
+        return getattr(instance, self.private_name)
+
+    def __set__(self, instance: Any, value: dict[str, Any]) -> None:
+        wrapped = (
+            value
+            if isinstance(value, _VersionedDict)
+            else _VersionedDict(value)
+        )
+        setattr(instance, self.private_name, wrapped)
+        _bump_template_cache()
+
+
 class BeetsPluginMeta(abc.ABCMeta):
     template_funcs: ClassVar[TFuncMap[str]] = {}
     template_fields: ClassVar[TFuncMap[Item]] = {}
@@ -107,9 +174,9 @@ class BeetsPlugin(metaclass=BeetsPluginMeta):
         list
     )
 
-    template_funcs: TFuncMap[str]
-    template_fields: TFuncMap[Item]
-    album_template_fields: TFuncMap[Album]
+    template_funcs: TFuncMap[str] = _VersionedDictAttr()  # type: ignore[assignment]
+    template_fields: TFuncMap[Item] = _VersionedDictAttr()  # type: ignore[assignment]
+    album_template_fields: TFuncMap[Album] = _VersionedDictAttr()  # type: ignore[assignment]
 
     name: str
     config: Subview
@@ -659,13 +726,31 @@ def notify_info_yielded(
     return decorator
 
 
+_template_funcs_cache: tuple[int, tuple[int, ...], TFuncMap[str]] | None = None
+_item_getters_cache: tuple[int, tuple[int, ...], TFuncMap[Item]] | None = None
+_album_getters_cache: tuple[int, tuple[int, ...], TFuncMap[Album]] | None = None
+
+
 def template_funcs() -> TFuncMap[str]:
     """Get all the template functions declared by plugins as a
     dictionary.
     """
+    global _template_funcs_cache
+    if not _instances:
+        return {}
+    inst_ids = tuple(id(p) for p in _instances)
+    if (
+        _template_funcs_cache is not None
+        and _template_funcs_cache[0] == _template_cache_version
+        and _template_funcs_cache[1] == inst_ids
+    ):
+        return _template_funcs_cache[2]
+
     funcs: TFuncMap[str] = {}
-    for plugin in find_plugins():
-        funcs.update(plugin.template_funcs)
+    for plugin in _instances:
+        if plugin.template_funcs:
+            funcs.update(plugin.template_funcs)
+    _template_funcs_cache = (_template_cache_version, inst_ids, funcs)
     return funcs
 
 
@@ -711,17 +796,45 @@ def item_field_getters() -> TFuncMap[Item]:
     """Get a dictionary mapping field names to unary functions that
     compute the field's value.
     """
+    global _item_getters_cache
+    if not _instances:
+        return _EMPTY_DICT
+    inst_ids = tuple(id(p) for p in _instances)
+    if (
+        _item_getters_cache is not None
+        and _item_getters_cache[0] == _template_cache_version
+        and _item_getters_cache[1] == inst_ids
+    ):
+        return _item_getters_cache[2]
+
     funcs: TFuncMap[Item] = {}
-    for plugin in find_plugins():
-        _check_conflicts_and_merge(plugin, plugin.template_fields, funcs)
+    for plugin in _instances:
+        if plugin.template_fields:
+            _check_conflicts_and_merge(plugin, plugin.template_fields, funcs)
+    _item_getters_cache = (_template_cache_version, inst_ids, funcs)
     return funcs
 
 
 def album_field_getters() -> TFuncMap[Album]:
     """As above, for album fields."""
+    global _album_getters_cache
+    if not _instances:
+        return _EMPTY_DICT
+    inst_ids = tuple(id(p) for p in _instances)
+    if (
+        _album_getters_cache is not None
+        and _album_getters_cache[0] == _template_cache_version
+        and _album_getters_cache[1] == inst_ids
+    ):
+        return _album_getters_cache[2]
+
     funcs: TFuncMap[Album] = {}
-    for plugin in find_plugins():
-        _check_conflicts_and_merge(plugin, plugin.album_template_fields, funcs)
+    for plugin in _instances:
+        if plugin.album_template_fields:
+            _check_conflicts_and_merge(
+                plugin, plugin.album_template_fields, funcs
+            )
+    _album_getters_cache = (_template_cache_version, inst_ids, funcs)
     return funcs
 
 

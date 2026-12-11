@@ -549,6 +549,8 @@ class Template:
     def __init__(self, template: str) -> None:
         self.expr = _parse(template)
         self.original = template
+        self.varnames: frozenset[str] = frozenset()
+        self.funcnames: frozenset[str] = frozenset()
         self.compiled = self.translate()
 
     def __eq__(self, other: object) -> bool:
@@ -578,6 +580,8 @@ class Template:
     def translate(self) -> Callable[..., str]:
         """Compile the template to a Python function."""
         expressions, varnames, funcnames = self.expr.translate()
+        self.varnames = frozenset(varnames)
+        self.funcnames = frozenset(funcnames)
 
         argnames = []
         for varname in varnames:

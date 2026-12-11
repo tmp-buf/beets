@@ -1127,11 +1127,14 @@ class cached_classproperty(Generic[T]):
 
     def __get__(self, instance: object, owner: type[object]) -> T:
         """Compute and cache if needed, and return the property value."""
-        key: tuple[type[object], str] = owner, self.name
-        if key not in self.cache:
-            self.cache[key] = self.getter(owner)
-
-        return cast(T, self.cache[key])
+        cache = self.cache
+        key = (owner, self.name)
+        try:
+            return cast(T, cache[key])
+        except KeyError:
+            val = self.getter(owner)
+            cache[key] = val
+            return val
 
 
 class LazySharedInstance(Generic[T]):
@@ -1241,11 +1244,41 @@ def chunks(lst: Sequence[T], n: int) -> Iterator[list[T]]:
 class AttrDict(dict[str, T]):
     """Mapping enabling attribute-style access to stored metadata values."""
 
+    _class_attrs: ClassVar[frozenset[str]] = frozenset()
+    _cached_properties: ClassVar[frozenset[str]] = frozenset()
+    _has_custom_getattr: ClassVar[bool] = False
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        cls._class_attrs = frozenset(
+            name for klass in cls.__mro__ for name in klass.__dict__
+        )
+        cls._cached_properties = frozenset(
+            name
+            for klass in cls.__mro__
+            for name, descr in klass.__dict__.items()
+            if isinstance(descr, cached_property)
+        )
+        cls._has_custom_getattr = (
+            cls.__getattr__ is not AttrDict.__getattr__
+            or cls.__getitem__ is not dict.__getitem__
+        )
+
     def copy(self) -> Self:
         """Return a detached copy preserving subclass-specific behavior."""
         return deepcopy(self)
 
     def __getattribute__(self, attr: str) -> T:
+        # Fast path: regular metadata fields live in the dict and are not
+        # defined on the class, so avoid exception-driven MRO traversal.
+        cls = object.__getattribute__(self, "__class__")
+        if not cls._has_custom_getattr and attr not in cls._class_attrs:
+            try:
+                return dict.__getitem__(self, attr)
+            except KeyError:
+                pass
+            return object.__getattribute__(self, attr)
+
         # Intercept cached_property failures so an AttributeError raised
         # inside the property body is not masked by __getattr__ fallback.
         # Reuse the original traceback so the wrapped RuntimeError still
@@ -1254,23 +1287,17 @@ class AttrDict(dict[str, T]):
         # #6506 for the same masking pattern with different metadata
         # providers).
         try:
-            return super().__getattribute__(attr)
+            return object.__getattribute__(self, attr)
         except AttributeError as exc:
-            if not attr.startswith("__"):
-                for klass in type(self).__mro__:
-                    descr = klass.__dict__.get(attr)
-                    if descr is None:
-                        continue
-                    if isinstance(descr, cached_property):
-                        raise RuntimeError(
-                            f"{type(self).__name__}.{attr} failed: {exc}"
-                        ).with_traceback(exc.__traceback__) from None
-                    break
+            if attr in cls._cached_properties:
+                raise RuntimeError(
+                    f"{cls.__name__}.{attr} failed: {exc}"
+                ).with_traceback(exc.__traceback__) from None
             raise
 
     def __getattr__(self, attr: str) -> T:
         if attr in self:
-            return self[attr]
+            return dict.__getitem__(self, attr)
 
         raise AttributeError(
             f"'{self.__class__.__name__}' object has no attribute '{attr}'"
@@ -1281,6 +1308,17 @@ class AttrDict(dict[str, T]):
 
     def __hash__(self) -> int:  # type: ignore[override]
         return id(self)
+
+
+AttrDict._class_attrs = frozenset(
+    name for klass in AttrDict.__mro__ for name in klass.__dict__
+)
+AttrDict._cached_properties = frozenset(
+    name
+    for klass in AttrDict.__mro__
+    for name, descr in klass.__dict__.items()
+    if isinstance(descr, cached_property)
+)
 
 
 class Likelies(AttrDict[Any]):
