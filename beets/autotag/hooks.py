@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from copy import deepcopy
 from functools import cached_property
 from typing import Any, ClassVar
 
@@ -49,7 +48,7 @@ def correct_list_fields(input_data: JSONDict) -> JSONDict:
     the scalar value is already represented in the list (ignoring case and
     simple word ordering), the list is left unchanged.
     """
-    data = deepcopy(input_data)
+    data = dict(input_data)
 
     def ensure_first_value(single_field: str, list_field: str) -> None:
         """Ensure the first ``list_field`` item is equal to ``single_field``."""
@@ -125,7 +124,7 @@ class Info(AttrDict[Any]):
     @cached_property
     def raw_data(self) -> JSONDict:
         """Provide metadata with artist credits applied when configured."""
-        data = self.__class__(**self.copy())
+        data = self.__class__(**dict(self))
         if config["artist_credit"]:
             data.update(
                 artist=self.artist_credit or self.artist,
@@ -185,7 +184,8 @@ class Info(AttrDict[Any]):
         self.data_url = data_url
         self.genres = genres
         self.media = media
-        self.update(kwargs)
+        for key, value in kwargs.items():
+            self[key] = value
 
     @staticmethod
     def _get_list_from_string_value(
@@ -455,7 +455,7 @@ class TrackInfo(Info):
         """
         album = album_info.raw_data
         raw_track = self.raw_data
-        track = self.__class__(**self.copy())
+        track = self.__class__(**dict(self))
 
         # Do not inherit album artist_credit onto tracks. When artist_credit
         # mode is enabled, raw_data() uses artist_credit to rewrite artist, and
