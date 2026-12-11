@@ -12,6 +12,7 @@ import re
 import threading
 import time
 import webbrowser
+from functools import cached_property
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, TypedDict
 
@@ -192,6 +193,10 @@ class SpotifyPlugin(
         """Get the path to the JSON file for storing the OAuth token."""
         return self.config["tokenfile"].get(confuse.Filename(in_app_dir=True))
 
+    @cached_property
+    def _session(self) -> requests.Session:
+        return requests.Session()
+
     def _authenticate(self) -> None:
         """Request an access token via the Client Credentials Flow: https://developer.spotify.com/documentation/general/guides/authorization-guide/#client-credentials-flow"""
         c_id = self.config["client_id"].as_str()
@@ -203,7 +208,7 @@ class SpotifyPlugin(
                 f" {base64.b64encode(f'{c_id}:{c_secret}'.encode()).decode()}"
             )
         }
-        response = requests.post(
+        response = self._session.post(
             self.oauth_token_url,
             data={"grant_type": "client_credentials"},
             headers=headers,
@@ -243,7 +248,7 @@ class SpotifyPlugin(
             raise APIError("Maximum retries reached.")
 
         try:
-            response = requests.request(
+            response = self._session.request(
                 method,
                 url,
                 headers={"Authorization": f"Bearer {self.access_token}"},

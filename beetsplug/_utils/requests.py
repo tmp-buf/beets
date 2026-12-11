@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from functools import cached_property
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, ClassVar, Generic, Protocol, TypeVar
+from urllib.parse import urlsplit
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -107,13 +108,14 @@ class TimeoutAndRetrySession(requests.Session, metaclass=SingletonMeta):
 
 
 class RateLimitAdapter(HTTPAdapter):
-    """HTTPAdapter that enforces minimum interval between requests.
+    """HTTPAdapter that enforces minimum interval between requests per host.
 
-    Prevents server overload and 429 errors by sleeping when requests
-    come too fast. Thread-safe via lock.
+    Prevents server overload and 429 errors by sleeping when requests to the
+    same host come too fast, while allowing concurrent requests to different
+    hosts without blocking each other.
 
     Attributes:
-        rate_limit: Minimum seconds between requests. Default 0.25 (4/sec).
+        rate_limit: Minimum seconds between requests per host. Default 0.25 (4/sec).
 
     Override `_wait_time()` for custom strategies (token bucket, burst, etc.).
     """
@@ -121,8 +123,29 @@ class RateLimitAdapter(HTTPAdapter):
     def __init__(self, rate_limit: float = 0.25, **kwargs) -> None:
         super().__init__(**kwargs)
         self.rate_limit = rate_limit
-        self._last_request_time = 0.0
+        self._default_last_request_time = 0.0
+        self._host_last_request: dict[str, float] = {}
+        self._host_locks: dict[str, threading.Lock] = {}
         self._lock = threading.Lock()
+
+    @property
+    def _last_request_time(self) -> float:
+        return self._default_last_request_time
+
+    @_last_request_time.setter
+    def _last_request_time(self, value: float) -> None:
+        self._default_last_request_time = value
+        self._host_last_request.clear()
+
+    def _get_host_lock(self, host: str) -> threading.Lock:
+        lock = self._host_locks.get(host)
+        if lock is None:
+            with self._lock:
+                lock = self._host_locks.get(host)
+                if lock is None:
+                    lock = threading.Lock()
+                    self._host_locks[host] = lock
+        return lock
 
     def _wait_time(self, elapsed: float) -> float:
         """Return seconds to wait. Override for custom rate limiting."""
@@ -131,12 +154,18 @@ class RateLimitAdapter(HTTPAdapter):
     def send(
         self, request: requests.PreparedRequest, *args, **kwargs
     ) -> requests.Response:
-        with self._lock:
-            elapsed = time.monotonic() - self._last_request_time
+        host = urlsplit(request.url or "").netloc
+        host_lock = self._get_host_lock(host)
+        with host_lock:
+            last_time = self._host_last_request.get(
+                host, self._default_last_request_time
+            )
+            elapsed = time.monotonic() - last_time
             wait = self._wait_time(elapsed)
             if wait > 0:
                 time.sleep(wait)
-            self._last_request_time = time.monotonic()
+            now = time.monotonic()
+            self._host_last_request[host] = now
         return super().send(request, *args, **kwargs)
 
 

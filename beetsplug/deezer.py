@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import collections
 import time
+from functools import cached_property
 from typing import TYPE_CHECKING, ClassVar
 
 import requests
@@ -41,6 +42,10 @@ class DeezerPlugin(SearchApiMetadataSourcePlugin[IDResponse]):
 
     def __init__(self) -> None:
         super().__init__()
+
+    @cached_property
+    def _session(self) -> requests.Session:
+        return requests.Session()
 
     def commands(self) -> list[ui.Subcommand]:
         """Add beet UI commands to interact with Deezer."""
@@ -101,7 +106,9 @@ class DeezerPlugin(SearchApiMetadataSourcePlugin[IDResponse]):
         if not tracks_data:
             return None
         while "next" in tracks_obj:
-            tracks_obj = requests.get(tracks_obj["next"], timeout=10).json()
+            tracks_obj = self._session.get(
+                tracks_obj["next"], timeout=10
+            ).json()
             tracks_data.extend(tracks_obj["data"])
 
         tracks = []
@@ -250,7 +257,7 @@ class DeezerPlugin(SearchApiMetadataSourcePlugin[IDResponse]):
     def get_search_response(self, params: SearchParams) -> list[IDResponse]:
         """Search Deezer and return the raw result payload entries."""
 
-        response = requests.get(
+        response = self._session.get(
             f"{self.search_url}{params.query_type}",
             params={
                 **params.filters,
@@ -291,7 +298,7 @@ class DeezerPlugin(SearchApiMetadataSourcePlugin[IDResponse]):
 
     def fetch_data(self, url: str) -> JSONDict | None:
         try:
-            response = requests.get(url, timeout=10)
+            response = self._session.get(url, timeout=10)
             response.raise_for_status()
             data = response.json()
         except requests.exceptions.RequestException as e:
