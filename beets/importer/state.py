@@ -21,6 +21,25 @@ log = logging.getLogger("beets")
 
 _lock = threading.Lock()
 
+# Process-local stat-validated cache keyed by state file path:
+# path -> ((mtime_ns, size), tagprogress, taghistory)
+_STATE_CACHE: dict[
+    PathBytes,
+    tuple[
+        tuple[int, int],
+        dict[PathBytes, list[PathBytes]],
+        set[tuple[PathBytes, ...]],
+    ],
+] = {}
+
+
+def _stat_sig(path: PathBytes) -> tuple[int, int] | None:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size)
+
 
 @dataclass
 class ImportState:
@@ -63,7 +82,7 @@ class ImportState:
     def __enter__(self) -> Self:
         _lock.acquire()
         try:
-            self._open()  # read latest state
+            self._open(locked=True)  # read latest state
         except BaseException:
             _lock.release()
             raise
@@ -80,13 +99,32 @@ class ImportState:
         finally:
             _lock.release()
 
-    def _open(self) -> None:
+    def _open(self, locked: bool = False) -> None:
+        sig = _stat_sig(self.path)
+        if sig is None:
+            if locked:
+                _STATE_CACHE.pop(self.path, None)
+            self.tagprogress = {}
+            self.taghistory = set()
+            return
+
+        cached = _STATE_CACHE.get(self.path)
+        if cached is not None and cached[0] == sig:
+            self.tagprogress = cached[1]
+            self.taghistory = cached[2]
+            return
+
         try:
             with open(self.path, "rb") as f:
                 state = pickle.load(f)
                 # Read the states
                 self.tagprogress = state.get("tagprogress", {})
                 self.taghistory = state.get("taghistory", set())
+                _STATE_CACHE[self.path] = (
+                    sig,
+                    self.tagprogress,
+                    self.taghistory,
+                )
         except Exception as exc:
             # The `pickle` module can emit all sorts of exceptions during
             # unpickling, including ImportError. We use a catch-all
@@ -104,9 +142,16 @@ class ImportState:
                         "taghistory": self.taghistory,
                     },
                     f,
+                    protocol=pickle.HIGHEST_PROTOCOL,
                 )
             # Atomic swap so readers never see a partially written file
             os.replace(tmp_path, self.path)
+            if sig := _stat_sig(self.path):
+                _STATE_CACHE[self.path] = (
+                    sig,
+                    self.tagprogress,
+                    self.taghistory,
+                )
         except OSError as exc:
             log.error("state file could not be written: {}", exc)
 
