@@ -2,23 +2,26 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
+import re
+from collections import Counter, defaultdict
 from contextlib import suppress
 from functools import cached_property
 from itertools import product
-from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypedDict
 from urllib.parse import urljoin
 
 from confuse.exceptions import NotFoundError
 
 from beets import config, plugins, util
 from beets.autotag import AlbumInfo, TrackInfo
+from beets.autotag.distance import (
+    VA_ARTISTS,
+    normalize_barcode,
+    normalize_media_family,
+)
 from beets.metadata_plugins import IDResponse, SearchApiMetadataSourcePlugin
 from beets.util.deprecation import deprecate_for_user
 from beets.util.id_extractors import extract_release_id
-
-from ._utils.musicbrainz import MusicBrainzAPIMixin
-from ._utils.requests import HTTPNotFoundError
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -32,6 +35,7 @@ if TYPE_CHECKING:
         ArtistRelation,
         LabelInfo,
         Medium,
+        MusicBrainzAPI,
         Recording,
         Release,
         ReleaseGroup,
@@ -64,6 +68,56 @@ BROWSE_INCLUDES = [
 ]
 BROWSE_CHUNKSIZE = 100
 BROWSE_MAXTRACKS = 500
+
+_CLEAN_ALBUM_BRACKET_RE = re.compile(
+    r"\s*[\(\[]\s*(?:(?:19|20)\d{2}\s+)?(?:"
+    r"remaster(?:ed)?|super\s+deluxe|deluxe|special|expanded|limited|"
+    r"collector'?s|anniversary|bonus(?:\s+tracks?)?|explicit|clean|"
+    r"edition|version|reissue|mono|stereo|flac|mp3|wav|alac|aac|web|"
+    r"cd\s*\d*|disc\s*\d*|disk\s*\d*|vinyl|lp|24[\s-]?bit|320(?:\s*kbps)?|v0"
+    r")\b[^\)\]]*[\)\]]",
+    re.IGNORECASE,
+)
+_CLEAN_ALBUM_HYPHEN_RE = re.compile(
+    r"\s+[-\u2013\u2014]\s+(?:(?:19|20)\d{2}\s+)?(?:"
+    r"remaster(?:ed)?|super\s+deluxe|deluxe|special|expanded|anniversary|"
+    r"bonus|explicit|clean|edition|version|ep|single|disc\s*\d+|cd\s*\d+"
+    r")\b.*$",
+    re.IGNORECASE,
+)
+_CLEAN_ALBUM_DISC_RE = re.compile(
+    r"\s+(?:cd|disc|disk)\s*\d+\s*$", re.IGNORECASE
+)
+_CLEAN_ARTIST_FEAT_RE = re.compile(
+    r"\s*[\(\[]?\s*\b(?:featuring|feat|ft)\b\.?[\s:].*$", re.IGNORECASE
+)
+_GENERIC_TRACK_TITLE_RE = re.compile(
+    r"^(?:track\s*\d+|\d+|untitled|intro|outro|interlude)$", re.IGNORECASE
+)
+
+
+def _clean_search_album(album: str) -> str:
+    """Strip common edition, remaster, disc, and format noise from album names."""
+    cleaned = _CLEAN_ALBUM_BRACKET_RE.sub("", album)
+    cleaned = _CLEAN_ALBUM_HYPHEN_RE.sub("", cleaned)
+    cleaned = _CLEAN_ALBUM_DISC_RE.sub("", cleaned)
+    cleaned = " ".join(cleaned.split()).strip(" -\u2013\u2014")
+    return cleaned or album
+
+
+def _clean_search_artist(artist: str) -> str:
+    """Strip trailing featuring credits from artist names for fallback search."""
+    cleaned = _CLEAN_ARTIST_FEAT_RE.sub("", artist).strip()
+    return cleaned or artist
+
+
+def _plurality_nonempty(values: Iterable[Any]) -> Any:
+    """Return the most common truthy value in ``values``, or ``None``."""
+    nonempty = [v for v in values if v]
+    if not nonempty:
+        return None
+    val, _ = util.plurality(nonempty)
+    return val
 
 
 UrlSource = Literal[
@@ -125,33 +179,36 @@ class ArtistRelationsInfo(TypedDict):
 
 
 def _preferred_alias(
-    aliases: list[Alias], languages: list[str] | None = None
+    aliases: list[Alias],
+    languages: Sequence[str] | None = None,
+    ignored_alias_types: set[str] | None = None,
 ) -> Alias | None:
     """Select the most appropriate alias based on user preferences."""
     if not aliases:
         return None
 
-    # Get any ignored alias types and lower case them to prevent case issues
-    ignored_alias_types = {
-        a.lower() for a in config["import"]["ignored_alias_types"].as_str_seq()
-    }
-
     # Search configured locales in order.
-    languages = languages or config["import"]["languages"].as_str_seq()
+    if languages is None:
+        languages = config["import"]["languages"].as_str_seq()
+    if not languages:
+        return None
 
-    matches = (
-        al
-        for locale in languages
-        for al in aliases
-        # Find matching primary aliases for this locale that are not
-        # being ignored
-        if (
-            al["locale"] == locale
-            and al["primary"]
-            and (al["type"] or "").lower() not in ignored_alias_types
-        )
-    )
-    return next(matches, None)
+    # Get any ignored alias types and lower case them to prevent case issues
+    if ignored_alias_types is None:
+        ignored_alias_types = {
+            a.lower()
+            for a in config["import"]["ignored_alias_types"].as_str_seq()
+        }
+
+    for locale in languages:
+        for al in aliases:
+            if (
+                al["locale"] == locale
+                and al["primary"]
+                and (al["type"] or "").lower() not in ignored_alias_types
+            ):
+                return al
+    return None
 
 
 def _key_with_preferred_alias(
@@ -239,9 +296,13 @@ def _merge_pseudo_and_actual_album(
     return merged
 
 
-class MusicBrainzPlugin(
-    MusicBrainzAPIMixin, SearchApiMetadataSourcePlugin[IDResponse]
-):
+class MusicBrainzPlugin(SearchApiMetadataSourcePlugin[IDResponse]):
+    @cached_property
+    def mb_api(self) -> MusicBrainzAPI:
+        from ._utils.musicbrainz import MusicBrainzAPI
+
+        return MusicBrainzAPI()
+
     @cached_property
     def genres_field(self) -> Literal["genres", "tags"]:
         choices: list[Literal["genre", "tag"]] = ["genre", "tag"]
@@ -323,7 +384,11 @@ class MusicBrainzPlugin(
 
         for el in artist_credits:
             artists_ids.append(el["artist"]["id"])
-            alias = _preferred_alias(el["artist"].get("aliases", []))
+            alias = _preferred_alias(
+                el["artist"].get("aliases", []),
+                getattr(self, "_alias_languages", None),
+                getattr(self, "_alias_ignored", None),
+            )
             artist_object = alias or el["artist"]
             credit_artist_object = (
                 alias if (alias and self.aliases_as_credits) else el
@@ -437,7 +502,17 @@ class MusicBrainzPlugin(
         as remixers and arrangers) and work-level credits (such as lyricists and
         composers).
         """
-        title = _key_with_preferred_alias(recording, key="title")
+        title = (
+            alias["name"]
+            if (
+                alias := _preferred_alias(
+                    recording.get("aliases", []),
+                    getattr(self, "_alias_languages", None),
+                    getattr(self, "_alias_ignored", None),
+                )
+            )
+            else recording["title"]
+        )
 
         info = TrackInfo(
             title=title,
@@ -583,7 +658,11 @@ class MusicBrainzPlugin(
             recording["artist_credit"] = (
                 track["artist_credit"] or recording["artist_credit"]
             )
-            if track["title"] and not _preferred_alias(recording["aliases"]):
+            if track["title"] and not _preferred_alias(
+                recording.get("aliases", []),
+                getattr(self, "_alias_languages", None),
+                getattr(self, "_alias_ignored", None),
+            ):
                 recording["title"] = track["title"]
 
             ti = self.track_info(recording)
@@ -649,9 +728,25 @@ class MusicBrainzPlugin(
         valid_media = [
             m for m in release["media"] if m["format"] not in self.ignored_media
         ]
-        track_infos: list[TrackInfo] = []
-        for medium in valid_media:
-            track_infos.extend(self.get_tracks_from_medium(medium))
+        # Snapshot alias config once per release instead of per track/artist.
+        languages = config["import"]["languages"].as_str_seq()
+        ignored_alias_types = (
+            {
+                a.lower()
+                for a in config["import"]["ignored_alias_types"].as_str_seq()
+            }
+            if languages
+            else set()
+        )
+        self._alias_languages: Sequence[str] | None = languages
+        self._alias_ignored: set[str] | None = ignored_alias_types
+        try:
+            track_infos: list[TrackInfo] = []
+            for medium in valid_media:
+                track_infos.extend(self.get_tracks_from_medium(medium))
+        finally:
+            self._alias_languages = None
+            self._alias_ignored = None
 
         for index, track_info in enumerate(track_infos, 1):
             track_info.index = index
@@ -759,6 +854,315 @@ class MusicBrainzPlugin(
             k: _v for k, v in criteria.items() if (_v := v.lower().strip())
         }
 
+    def _rank_release_search_results(
+        self, items: Sequence[Item], results: Sequence[IDResponse]
+    ) -> Sequence[IDResponse]:
+        """Pre-rank MusicBrainz release search hits using metadata already
+        present in the search response so the best candidate is fetched first.
+        """
+        if len(results) <= 1 or not items:
+            return results
+
+        item_count = len(items)
+        preferred_countries = [
+            c.upper()
+            for c in config["match"]["preferred"]["countries"].as_str_seq()
+        ]
+        preferred_media = [
+            m.lower()
+            for m in config["match"]["preferred"]["media"].as_str_seq()
+        ]
+        item_barcode = normalize_barcode(
+            _plurality_nonempty(i.get("barcode") for i in items)
+        )
+        raw_catno = _plurality_nonempty(i.get("catalognum") for i in items)
+        item_catno = (
+            re.sub(r"[\s-]+", "", str(raw_catno)).upper() if raw_catno else ""
+        )
+        item_disctotal = _plurality_nonempty(i.get("disctotal") for i in items)
+        item_year = _plurality_nonempty(i.get("year") for i in items)
+        item_year_str = str(item_year) if item_year else ""
+        item_media_family = normalize_media_family(
+            _plurality_nonempty(i.get("media") for i in items)
+        )
+
+        def score_hit(idx_and_hit: tuple[int, IDResponse]) -> tuple[int, ...]:
+            idx, hit = idx_and_hit
+            h: Any = hit
+            # 1. Exact barcode match (normalized UPC/EAN)
+            hit_barcode = normalize_barcode(h.get("barcode"))
+            barcode_bonus = (
+                1 if item_barcode and hit_barcode == item_barcode else 0
+            )
+            # 2. Exact catalog number match
+            catno_bonus = 0
+            if item_catno and (label_infos := h.get("label_info")):
+                for li in label_infos:
+                    cn = li.get("catalog_number")
+                    if (
+                        cn
+                        and re.sub(r"[\s-]+", "", str(cn)).upper() == item_catno
+                    ):
+                        catno_bonus = 1
+                        break
+            # 3. Exact track count match (strongly predicts winning release)
+            media = h.get("media") or ()
+            hit_tracks = h.get("track_count")
+            if hit_tracks is None and media:
+                hit_tracks = sum(m.get("track_count", 0) for m in media)
+            track_exact = 1 if hit_tracks == item_count else 0
+            track_diff = (
+                -abs(hit_tracks - item_count)
+                if hit_tracks is not None
+                else -999
+            )
+            # 4. Preferred country / media priority
+            country_rank = 0
+            if preferred_countries and (c := h.get("country")):
+                cu = str(c).upper()
+                if cu in preferred_countries:
+                    country_rank = len(
+                        preferred_countries
+                    ) - preferred_countries.index(cu)
+            media_rank = 0
+            if media:
+                fmts = {str(m.get("format") or "").lower() for m in media}
+                if preferred_media:
+                    for rank_idx, pref in enumerate(preferred_media):
+                        if any(pref in f for f in fmts):
+                            media_rank = len(preferred_media) - rank_idx
+                            break
+                elif item_media_family and any(
+                    normalize_media_family(f) == item_media_family
+                    for f in fmts
+                    if f
+                ):
+                    media_rank = 1
+            # 5. Disc count, release year, and official status signals
+            disc_exact = (
+                1 if item_disctotal and len(media) == item_disctotal else 0
+            )
+            hit_date = str(h.get("date") or "")
+            year_bonus = (
+                1 if item_year_str and hit_date.startswith(item_year_str) else 0
+            )
+            status = h.get("status")
+            if status == "Official":
+                official_bonus = 1
+            elif status in ("Bootleg", "Pseudo-Release"):
+                official_bonus = -1
+            else:
+                official_bonus = 0
+            # 6. Lucene search score (if present) and original order tiebreak
+            lucene_score = int(h.get("score") or 0)
+            return (
+                barcode_bonus,
+                catno_bonus,
+                track_exact,
+                country_rank,
+                media_rank,
+                disc_exact,
+                year_bonus,
+                official_bonus,
+                track_diff,
+                lucene_score,
+                -idx,
+            )
+
+        ranked = sorted(enumerate(results), key=score_hit, reverse=True)
+        return [hit for _, hit in ranked]
+
+    def _recording_fallback_release_ids(
+        self, items: Sequence[Item], artist: str, limit: int
+    ) -> list[str]:
+        """Recover candidate release IDs by searching recording titles when
+        album tags are missing.
+        """
+        sample_titles = [
+            t.strip()
+            for i in items
+            if (t := (i.title or "").strip())
+            and len(t) >= 4
+            and not _GENERIC_TRACK_TITLE_RE.match(t)
+        ]
+        if not sample_titles:
+            return []
+        # Prefer the most distinctive (longest) track titles, up to 2 queries.
+        sample_titles = sorted(
+            dict.fromkeys(sample_titles), key=len, reverse=True
+        )[:2]
+
+        clean_artist = _clean_search_artist(artist)
+        use_artist = bool(
+            clean_artist and clean_artist.lower() not in VA_ARTISTS
+        )
+        release_counts: Counter[str] = Counter()
+        release_track_diff: dict[str, int] = {}
+        item_count = len(items)
+
+        for title in sample_titles:
+            filters = {"recording": title}
+            if use_artist:
+                filters["artist"] = clean_artist
+            recs = self._search_api("track", "", filters, limit=15)
+            seen_in_rec: set[str] = set()
+            for rec in recs:
+                rec_any: Any = rec
+                for rel in rec_any.get("releases") or ():
+                    rid = rel.get("id")
+                    if not rid or rid in seen_in_rec:
+                        continue
+                    seen_in_rec.add(rid)
+                    release_counts[rid] += 1
+                    tc = rel.get("track_count")
+                    if tc is not None:
+                        release_track_diff[rid] = abs(tc - item_count)
+
+        ranked_ids = sorted(
+            release_counts,
+            key=lambda rid: (
+                release_counts[rid],
+                -release_track_diff.get(rid, 999),
+            ),
+            reverse=True,
+        )
+        return ranked_ids[:limit]
+
+    def candidates(
+        self, items: Sequence[Item], artist: str, album: str, va_likely: bool
+    ) -> Iterable[AlbumInfo]:
+        search_limit = self.config["search_limit"].get(int)
+        pool_limit = min(max(search_limit * 5, 25), 100)
+        seen_ids: set[str] = set()
+
+        def _yield_ranked(
+            hits: Sequence[IDResponse], max_items: int
+        ) -> Iterable[AlbumInfo]:
+            ranked = self._rank_release_search_results(items, hits)
+            count = 0
+            for hit in ranked:
+                if count >= max_items:
+                    break
+                rid = hit["id"]
+                if rid in seen_ids:
+                    continue
+                seen_ids.add(rid)
+                info = self.album_for_id(rid)
+                if info is not None:
+                    count += 1
+                    yield info
+
+        # Stage 0: Direct barcode lookup when items carry a plausible barcode.
+        raw_barcode = _plurality_nonempty(i.get("barcode") for i in items)
+        norm_barcode = normalize_barcode(raw_barcode)
+        if (
+            len(norm_barcode) >= 8
+            and "barcode" not in self.extra_mb_field_by_tag
+        ):
+            barcode_hits = self._search_api(
+                "album",
+                "",
+                {"barcode": str(raw_barcode).strip()},
+                limit=min(pool_limit, 10),
+            )
+            yield from _yield_ranked(barcode_hits, min(search_limit, 3))
+
+        # Stage 1: Primary search using wider pool in the same single HTTP call.
+        query, filters = self.get_search_query_with_filters(
+            "album", items, artist, album, va_likely
+        )
+        results = self._search_api("album", query, filters, limit=pool_limit)
+        yield from _yield_ranked(results, search_limit)
+
+        # Stage 2: Lazy fallbacks — only executed if the caller keeps iterating
+        # because earlier candidates did not yield a strong early-stop match.
+        clean_album = _clean_search_album(album)
+        clean_artist = _clean_search_artist(artist)
+        fallback_cap = min(search_limit, 3)
+
+        # 2a: Cleaned album/artist terms (strips remaster/deluxe/format/feat.).
+        if clean_album and (
+            clean_album.lower() != album.lower()
+            or clean_artist.lower() != artist.lower()
+        ):
+            q2, f2 = self.get_search_query_with_filters(
+                "album", items, clean_artist, clean_album, va_likely
+            )
+            cleaned_hits = self._search_api("album", q2, f2, limit=pool_limit)
+            yield from _yield_ranked(cleaned_hits, fallback_cap)
+
+        # 2b: Flip VA assumption if primary search did not satisfy.
+        if (
+            va_likely
+            and clean_album
+            and clean_artist
+            and clean_artist.lower() not in VA_ARTISTS
+        ):
+            q_non_va, f_non_va = self.get_search_query_with_filters(
+                "album", items, clean_artist, clean_album, False
+            )
+            non_va_hits = self._search_api(
+                "album", q_non_va, f_non_va, limit=pool_limit
+            )
+            yield from _yield_ranked(non_va_hits, fallback_cap)
+        elif (
+            not va_likely
+            and not results
+            and clean_album
+            and len(
+                {a for i in items if (a := (i.artist or "").strip().lower())}
+            )
+            > 1
+        ):
+            q_va, f_va = self.get_search_query_with_filters(
+                "album", items, "", clean_album, True
+            )
+            va_hits = self._search_api("album", q_va, f_va, limit=pool_limit)
+            yield from _yield_ranked(va_hits, fallback_cap)
+
+        # 2c: Direct catalog number lookup when primary search returned nothing.
+        if (
+            not results
+            and "catalognum" not in self.extra_mb_field_by_tag
+            and (
+                raw_catno := _plurality_nonempty(
+                    i.get("catalognum") for i in items
+                )
+            )
+        ):
+            catno = str(raw_catno).replace(" ", "").strip()
+            if len(catno) >= 4:
+                cat_hits = self._search_api(
+                    "album", "", {"catno": catno.lower()}, limit=10
+                )
+                yield from _yield_ranked(cat_hits, fallback_cap)
+
+        # 2d: Album + track-count search without artist filter when primary
+        # returned nothing (handles misspelled/localized/collab artist tags).
+        if not results and clean_album and items:
+            relaxed_hits = self._search_api(
+                "album",
+                "",
+                {
+                    "release": clean_album.lower().strip(),
+                    "tracks": str(len(items)),
+                },
+                limit=pool_limit,
+            )
+            yield from _yield_ranked(relaxed_hits, fallback_cap)
+
+        # 2e: Recording-title fallback when album tag is completely missing.
+        if not clean_album and items:
+            for rid in self._recording_fallback_release_ids(
+                items, artist, fallback_cap
+            ):
+                if rid in seen_ids:
+                    continue
+                seen_ids.add(rid)
+                info = self.album_for_id(rid)
+                if info is not None:
+                    yield info
+
     def get_search_response(self, params: SearchParams) -> Sequence[IDResponse]:
         """Search MusicBrainz and return release or recording result mappings."""
 
@@ -781,6 +1185,8 @@ class MusicBrainzPlugin(
 
         # A 404 error here is fine. e.g. re-importing a release that has
         # been deleted on MusicBrainz.
+        from ._utils.requests import HTTPNotFoundError
+
         try:
             original_release = self.mb_api.get_release(albumid)
         except HTTPNotFoundError:
@@ -813,6 +1219,8 @@ class MusicBrainzPlugin(
         if not (trackid := self._extract_id(track_id)):
             self._log.debug("Invalid MBID ({}).", track_id)
             return None
+
+        from ._utils.requests import HTTPNotFoundError
 
         with suppress(HTTPNotFoundError):
             return self.track_info(self.mb_api.get_recording(trackid))

@@ -164,3 +164,26 @@ class FromFilenamePlugin(plugins.BeetsPlugin):
                 d = all_matches(names, pattern)
                 if d:
                     apply_matches(d, self._log)
+
+        # Fill missing album / artist / year from parent directory names.
+        if items and getattr(task, "is_album", False):
+            from beets.autotag.source import infer_album_from_paths
+
+            inferred_artist, inferred_album, inferred_year = (
+                infer_album_from_paths([i.path for i in items if i.path])
+            )
+            for item in items:
+                if inferred_album and hasattr(item, "album") and not item.album:
+                    item.album = inferred_album
+                    self._log.info("Album replaced with: {.album}", item)
+                if inferred_artist and not item.artist:
+                    item.artist = inferred_artist
+                    self._log.info("Artist replaced with: {.artist}", item)
+                if (
+                    inferred_artist
+                    and hasattr(item, "albumartist")
+                    and not item.albumartist
+                ):
+                    item.albumartist = inferred_artist
+                if inferred_year and hasattr(item, "year") and not item.year:
+                    item.year = inferred_year
