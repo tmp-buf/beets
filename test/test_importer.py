@@ -2518,6 +2518,27 @@ class ReimportTest(AutotagImportTestCase):
         assert all(i.filepath.stem == i.title for i in items)
         assert all(i.filepath.exists() for i in items)
 
+    def test_partial_reimport_keeps_inherited_art(self):
+        """Removing the old album keeps the art used by the new one."""
+        self._album().remove()
+        album = self.add_album_fixture(track_count=2)
+        album.set_art(bytes(_common.RSRC / "abbey.jpg"))
+        album.store()
+        for item in album.items():
+            item.write()
+        other, item = album.items()
+        self.setup_importer(
+            import_dir=item.filepath,
+            autotag=False,
+            copy=True,
+            duplicate_action="remove",
+        )
+        self.importer.run()
+
+        assert [i.title for i in self.lib.items()] == [item.title]
+        assert not other.filepath.exists()
+        assert self._album().art_filepath.exists()
+
     def test_reimported_album_gets_new_metadata(self):
         self._setup_session()
         assert self._album().album == "\xe4lbum"

@@ -406,11 +406,15 @@ class ImportTask(BaseImportTask):
     def _incoming_files(
         self,
     ) -> tuple[set[util.PathBytes], set[tuple[int, int]]]:
-        """Resolved paths and `(device, inode)` pairs of the task's files.
+        """Resolved paths and `(device, inode)` pairs of the task's files,
+        including album art taken over from a replaced album.
 
         Only used right before the files are manipulated.
         """
         paths = {os.path.realpath(item.path) for item in self.items}
+        album = getattr(self, "album", None)
+        if album and album.artpath:
+            paths.add(_resolve_parent(album.artpath))
         inodes = set()
         for path in paths:
             with suppress(OSError):
