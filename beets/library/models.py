@@ -529,11 +529,7 @@ class Album(LibModel):
         )
         if operation == MoveOperation.MOVE:
             util.move(old_art, new_art)
-            util.prune_dirs(
-                os.path.dirname(old_art),
-                self.db.directory,
-                clutter=beets.config["clutter"].as_str_seq(),
-            )
+            self.db.prune_dirs(os.path.dirname(old_art))
         elif operation == MoveOperation.COPY:
             util.copy(old_art, new_art)
         elif operation == MoveOperation.LINK:
@@ -1301,11 +1297,7 @@ class Item(LibModel):
         # Delete the associated file.
         if delete:
             util.remove(self.path)
-            util.prune_dirs(
-                os.path.dirname(self.path),
-                self.db.directory,
-                clutter=beets.config["clutter"].as_str_seq(),
-            )
+            self.db.prune_dirs(os.path.dirname(self.path))
 
         self.db._memotable = {}
         self.db._group_memotable = {}
@@ -1375,11 +1367,7 @@ class Item(LibModel):
 
         # Prune vacated directory.
         if operation == MoveOperation.MOVE:
-            util.prune_dirs(
-                os.path.dirname(old_path),
-                self.db.directory,
-                clutter=beets.config["clutter"].as_str_seq(),
-            )
+            self.db.prune_dirs(os.path.dirname(old_path))
 
     # Templating.
 

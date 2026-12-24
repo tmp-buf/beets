@@ -320,17 +320,44 @@ def fnmatch_all(names: Sequence[bytes], patterns: Sequence[bytes]) -> bool:
     return True
 
 
+def _is_clutter(
+    entry: Path, patterns: Sequence[bytes], allow_nested_files: bool
+) -> bool:
+    """Determine whether a directory entry may be deleted as clutter.
+
+    Files only need a matching name, and so do directories which `patterns`
+    list by their exact name (such as `@eaDir`). A directory that merely matches
+    a wildcard must hold nothing but clutter itself and, unless
+    `allow_nested_files`, no files at all.
+    """
+    name = os.fsencode(entry.name)
+    if not fnmatch_all([name], patterns):
+        return False
+    if name in patterns or not entry.is_dir():
+        return True
+    if entry.is_symlink():
+        return allow_nested_files
+    return all(
+        (allow_nested_files or child.is_dir())
+        and _is_clutter(child, patterns, allow_nested_files)
+        for child in entry.iterdir()
+    )
+
+
 def prune_dirs(
     path: PathLike,
     root: PathLike | None = None,
     clutter: Sequence[str] = (".DS_Store", "Thumbs.db"),
+    is_protected: Callable[[Path], bool] | None = None,
 ) -> None:
     """If path is an empty directory, then remove it. Recursively remove
     path's ancestry up to root (which is never removed) where there are
     empty directories. If path is not contained in root, then nothing is
     removed. Glob patterns in clutter are ignored when determining
-    emptiness. If root is not provided, then only path may be removed
-    (i.e., no recursive removal).
+    emptiness, but a wildcard never makes the siblings of a pruned
+    directory count as clutter. Pruning stops at a non-empty directory for
+    which `is_protected` returns True. If root is not provided, then only
+    path may be removed (i.e., no recursive removal).
     """
     path = Path(os.fsdecode(normpath(path)))
     root = Path(os.fsdecode(normpath(root))) if root else None
@@ -356,9 +383,12 @@ def prune_dirs(
         if not os.path.exists(directory):
             # Directory gone already.
             continue
-        match_paths = [bytestring_path(d) for d in os.listdir(str_directory)]
         try:
-            if fnmatch_all(match_paths, bytes_clutter):
+            entries = list(Path(str_directory).iterdir())
+            if all(
+                _is_clutter(entry, bytes_clutter, directory == path)
+                for entry in entries
+            ) and not (entries and is_protected and is_protected(directory)):
                 # Directory contains only clutter (or nothing).
                 shutil.rmtree(str_directory)
             else:

@@ -388,6 +388,30 @@ class PruneTest(BeetsTestCase):
         assert self.base.exists()
         assert not self.sub.exists()
 
+    def _create(self, *names):
+        for name in names:
+            path = self.sub / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+
+    def test_wildcard_clutter_keeps_sibling_directories(self):
+        self._create("album/art/back.jpg", "sibling/track.mp3", "notes.txt")
+        util.prune_dirs(self.sub / "album", self.base, clutter=["*"])
+        assert not (self.sub / "album").exists()
+        assert (self.sub / "sibling" / "track.mp3").exists()
+        assert (self.sub / "notes.txt").exists()
+
+    def test_wildcard_directory_with_other_content_is_kept(self):
+        self._create("scans/back.jpg", "scans/track.mp3")
+        util.prune_dirs(self.sub, self.base, clutter=["s*", "*.jpg"])
+        assert (self.sub / "scans" / "track.mp3").exists()
+
+    def test_exactly_named_clutter_directories_are_removed(self):
+        self._create("@eaDir/a.meta", "album/@eaDir/b.meta")
+        util.prune_dirs(self.sub / "album", self.base, clutter=["@eaDir"])
+        assert self.base.exists()
+        assert not self.sub.exists()
+
 
 class WalkTest(BeetsTestCase):
     def setUp(self):

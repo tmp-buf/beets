@@ -458,6 +458,11 @@ directory if it's empty. A directory is considered empty if it only contains
 files whose names match the glob patterns in ``clutter``, which should be a list
 of strings. The default list consists of "Thumbs.DB" and ".DS_Store".
 
+Directories containing files that belong to your library are never removed,
+whatever the patterns say. A wildcard such as ``*`` also never matches non-empty
+sibling directories (for example, an artist's other albums); to treat a directory
+as clutter together with its contents, list its exact name.
+
 The importer only removes recursively searched subdirectories---the top-level
 directory you specify on the command line is never deleted.
 
