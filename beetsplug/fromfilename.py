@@ -21,6 +21,13 @@ if TYPE_CHECKING:
     from ._typing import JSONDict
 
 
+# A track number followed by the artist, as in "01 Artist - Title". Artists may
+# start with a number themselves, see `is_track_number`.
+NUMBERED_ARTIST_PATTERN = (
+    r"^(?P<track>\d+)\.?\s+(?P<artist>[^\s-].*?)\s+-\s+(?P<title>.+?)"
+    r"(\s+-\s+(?P<tag>.*))?$"
+)
+
 # Filename field extraction patterns.
 PATTERNS = [
     # Useful patterns.
@@ -28,12 +35,16 @@ PATTERNS = [
         r"^(?P<track>\d+)\.?\s*-\s*(?P<artist>.+?)\s*-\s*(?P<title>.+?)"
         r"(\s*-\s*(?P<tag>.*))?$"
     ),
+    NUMBERED_ARTIST_PATTERN,
     r"^(?P<artist>.+?)\s*-\s*(?P<title>.+?)(\s*-\s*(?P<tag>.*))?$",
     r"^(?P<track>\d+)\.?[\s_-]+(?P<title>.+)$",
     r"^(?P<title>.+) by (?P<artist>.+)$",
     r"^(track ?)?(?P<track>\d+).*$",
     r"^(?P<title>.+)$",
 ]
+
+# Item fields that this plugin may fill in.
+FILLED_FIELDS = ("track", "title", "artist", "album", "albumartist", "year")
 
 # Titles considered "empty" and in need of replacement.
 BAD_TITLE_PATTERNS = [r"^$"]
@@ -71,6 +82,15 @@ def all_matches(
         else:
             return None
     return matches
+
+
+def is_track_number(names: dict[Item, str], d: dict[Item, JSONDict]) -> bool:
+    """Decide whether the leading numbers of `names` are track numbers, rather
+    than a part of the artist like in "50 Cent - Title".
+    """
+    return not equal_fields(d, "track") or all(
+        re.match(r"0|\d+\.", name) for name in names.values()
+    )
 
 
 def bad_title(title: str) -> bool:
@@ -135,7 +155,52 @@ def apply_matches(d: dict[Item, JSONDict], log: Logger) -> None:
 class FromFilenamePlugin(plugins.BeetsPlugin):
     def __init__(self) -> None:
         super().__init__()
-        self.register_listener("import_task_start", self.filename_task)
+        # Items with fields that we filled in.
+        self._filled: set[Item] = set()
+        self.register_listener("import_task_start", self.fill_task)
+        self.register_listener("import_task_created", self.fill_created_task)
+        self.register_listener("import_task_files", self.write_filled)
+
+    def fill_task(self, task: ImportTask, session: ImportSession) -> None:
+        """Fill in missing fields and remember which items were changed."""
+
+        def values(item: Item) -> list[object]:
+            return [item[field] for field in FILLED_FIELDS]
+
+        before = [(item, values(item)) for item in task.items]
+        self.filename_task(task, session)
+        self._filled.update(i for i, old in before if values(i) != old)
+
+    def fill_created_task(
+        self, task: ImportTask, session: ImportSession
+    ) -> None:
+        """Handle imports without autotagging: these have no
+        `import_task_start` event.
+        """
+        if session.config["autotag"]:
+            return
+        if (
+            session.config["group_albums"]
+            and task.is_album
+            and not task.is_grouped
+        ):
+            # Wait for the tasks of the individual albums.
+            return
+        self.fill_task(task, session)
+
+    def write_filled(self, task: ImportTask, session: ImportSession) -> None:
+        """Write the items that we changed if they were imported as-is. The
+        importer only writes files with newly applied metadata itself.
+        """
+        from beets.importer import Action
+
+        filled = [i for i in task.imported_items() if i in self._filled]
+        self._filled.difference_update(filled)
+        if task.choice_flag is Action.ASIS and session.config["write"]:
+            for item in filled:
+                if item.try_write():
+                    # Save the new modification time.
+                    item.store()
 
     def filename_task(self, task: ImportTask, session: ImportSession) -> None:
         """Examine each item in the task to see if we can extract a title
@@ -162,7 +227,10 @@ class FromFilenamePlugin(plugins.BeetsPlugin):
             for pattern in PATTERNS:
                 self._log.debug(f"Trying pattern: {pattern}")
                 d = all_matches(names, pattern)
-                if d:
+                if d and (
+                    pattern != NUMBERED_ARTIST_PATTERN
+                    or is_track_number(names, d)
+                ):
                     apply_matches(d, self._log)
 
         # Fill missing album / artist / year from parent directory names.
