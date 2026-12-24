@@ -2435,6 +2435,23 @@ class ReimportTest(AutotagImportTestCase):
         self.importer.run()
         assert self._item().added == 4747.0
 
+    def test_reimported_asis_preserves_foreign_ids(self):
+        album = self._album()
+        album.mb_albumid = "12345"
+        album.store()
+        item = self._item()
+        item.write()
+        item.comments = "not in the file"
+        item.store()
+        self.setup_importer(import_dir=self.lib_path)
+        self.importer.add_choice(importer.Action.ASIS)
+
+        self.importer.run()
+
+        assert self._item().comments != "not in the file"
+        assert self._album().mb_albumid == "12345"
+        assert self._item().mb_albumid == "12345"
+
     def test_reimported_item_gets_new_metadata(self):
         self._setup_session(True)
         assert self._item().title == "t\xeftle 0"

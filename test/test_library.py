@@ -1694,6 +1694,38 @@ class TestWrite(TestHelper):
         assert media.year is None
         assert media.original_year is None
 
+    @pytest.mark.parametrize("ext", ["mp3", "flac", "m4a", "ogg"])
+    def test_foreign_ids_stay_in_database(self, ext):
+        mbid = "28e32c71-1450-463e-92bf-e0a46446fc11"
+        joined = f"{mbid}/7edb51cb-77d6-4416-a23c-3a8c2994a2c7"
+        ids = {
+            "mb_albumid": "12345",
+            "mb_trackid": "12345-A1",
+            "mb_artistid": "99",
+            "mb_artistids": ["99"],
+            "mb_albumartistid": joined,
+            "mb_albumartistids": [joined],
+            "mb_releasegroupid": mbid,
+        }
+        (item,) = self.add_item_fixtures(ext=ext)
+        media = MediaFile(item.filepath)
+        media.update(ids)
+        media.save()
+        item.update(ids)
+
+        item.write()
+
+        media = MediaFile(item.filepath)
+        assert not media.mb_albumid
+        assert not media.mb_trackid
+        assert not media.mb_artistids
+        assert media.mb_albumartistid == joined
+        assert media.mb_releasegroupid == mbid
+
+        item.read()
+
+        assert {k: item[k] for k in ids} == ids
+
     def test_year_only_date(self):
         (item,) = self.add_item_fixtures(ext="flac")
         item.update({"year": 1999, "month": 0, "day": 0})

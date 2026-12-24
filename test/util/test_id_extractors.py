@@ -28,6 +28,8 @@ from beets.util.id_extractors import extract_release_id
         ("discogs", "4354798", "4354798"),
         ("discogs", "yet-another-metadata-provider.org/foo/12345", None),
         ("discogs", "005b84a0-ecd6-39f1-b2f6-6eb48756b268", None),
+        ("discogs", "12345678-ecd6-39f1-b2f6-6eb48756b268", None),
+        ("deezer", "12345678-ecd6-39f1-b2f6-6eb48756b268", None),
         ("musicbrainz", "28e32c71-1450-463e-92bf-e0a46446fc11", "28e32c71-1450-463e-92bf-e0a46446fc11"),
         ("musicbrainz", "blah blah", None),
         ("musicbrainz", "https://musicbrainz.org/entity/28e32c71-1450-463e-92bf-e0a46446fc11", "28e32c71-1450-463e-92bf-e0a46446fc11"),

@@ -1,3 +1,7 @@
+import os
+
+from mediafile import MediaFile
+
 from beets.test.helper import BeetsTestCase, IOMixin
 
 
@@ -53,3 +57,20 @@ class WriteTest(IOMixin, BeetsTestCase):
         self.write_cmd()
 
         assert self.write_cmd() == ""
+
+    def test_foreign_ids_removed_once(self):
+        item = self.add_item_fixture()
+        item.read()
+        media = MediaFile(item.filepath)
+        media.mb_albumid = "12345"
+        media.save()
+        item.mb_albumid = "12345"
+        item.store()
+
+        assert "mb_albumid: 12345 ->" in self.write_cmd()
+        assert self.write_cmd() == ""
+        assert not MediaFile(item.filepath).mb_albumid
+        # Reading the file back does not drop the ID either.
+        os.utime(item.filepath, (2**31, 2**31))
+        assert self.run_with_output("update") == ""
+        assert self.lib.items().get().mb_albumid == "12345"

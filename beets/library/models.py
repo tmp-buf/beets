@@ -25,6 +25,10 @@ from beets.util import (
     syspath,
 )
 from beets.util.deprecation import maybe_replace_legacy_field
+from beets.util.id_extractors import (
+    foreign_id_overrides,
+    foreign_ids_missing_from,
+)
 from beets.util.pathformats import PF_KEY_DEFAULT
 
 from .exceptions import FileOperationError, ReadError, WriteError
@@ -1058,8 +1062,10 @@ class Item(LibModel):
         except UnreadableFileError as exc:
             raise ReadError(read_path, exc)
 
-        for key in self._media_fields:
-            value = getattr(mediafile, key)
+        values = {key: getattr(mediafile, key) for key in self._media_fields}
+        # Files do not hold IDs of other sources than MusicBrainz: keep ours.
+        values.update(foreign_ids_missing_from(values, self))
+        for key, value in values.items():
             if isinstance(value, int) and value.bit_length() > 63:
                 value = 0
             self[key] = value
@@ -1076,7 +1082,8 @@ class Item(LibModel):
 
         A ``None`` value means that the tag is removed from the file.
         """
-        overrides: dict[str, Any] = {}
+        # Other sources' IDs do not belong in MusicBrainz tags.
+        overrides = foreign_id_overrides(tags)
         # Without a year there is no date: writing it would yield "0000".
         for prefix in ("", "original_"):
             if not tags.get(f"{prefix}year"):
