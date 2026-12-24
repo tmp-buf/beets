@@ -50,6 +50,8 @@ class ImportSession:
     _merged_dirs: set[PathBytes]
     _imported_items: set[PathBytes]
     _in_flight: set[ImportTask]
+    # Source paths of the items that `incremental_skip_later` will retry.
+    skipped_items: set[PathBytes]
 
     def __init__(
         self,
@@ -80,6 +82,7 @@ class ImportSession:
         self._merged_dirs = set()
         self._imported_items = set()
         self._in_flight = set()
+        self.skipped_items = set()
         self._in_flight_changed = threading.Condition()
 
         # Normalize the paths.

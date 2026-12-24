@@ -176,12 +176,14 @@ def group_albums(session: ImportSession) -> StageCoro:
         sorted_items: list[library.Item] = sorted(task.items, key=group)
         for _, items in itertools.groupby(sorted_items, group):
             l_items = list(items)
-            task = ImportTask(task.toppath, [i.path for i in l_items], l_items)
+            group_task = ImportTask(
+                task.toppath, [i.path for i in l_items], l_items
+            )
             # Grouped by tag, not by directory: nothing for a rescan to
             # reconstruct, so the choice is withheld (see `_get_choices`).
-            task.is_grouped = True
-            tasks += task.handle_created(session)
-        tasks.append(SentinelImportTask(task.toppath, task.paths))
+            group_task.is_grouped = True
+            tasks += group_task.handle_created(session)
+        tasks.append(_split_sentinel(task))
 
         out = pipeline.multiple(tasks)
 
@@ -254,10 +256,12 @@ def user_query(session: ImportSession, task: ImportTask) -> StageReturn:
     if task.choice_flag is Action.TRACKS:
         # Set up a little pipeline for dealing with the singletons.
         def emitter(task: ImportTask) -> Iterator[BaseImportTask]:
+            # Create it first, while the items still have their paths.
+            sentinel = _split_sentinel(task)
             for item in task.items:
-                task = SingletonImportTask(task.toppath, item)
-                yield from task.handle_created(session)
-            yield SentinelImportTask(task.toppath, task.paths)
+                singleton = SingletonImportTask(task.toppath, item)
+                yield from singleton.handle_created(session)
+            yield sentinel
 
         return _extend_pipeline(
             emitter(task), lookup_candidates(session), user_query(session)
@@ -391,6 +395,13 @@ def manipulate_files(session: ImportSession, task: ImportTask) -> None:
 
 # ---------------------------- Utility functions ----------------------------- #
 # Private functions only used in the stages above
+
+
+def _split_sentinel(task: ImportTask) -> SentinelImportTask:
+    """Mark the end of all the tasks that `task` was split up into."""
+    return SentinelImportTask(
+        task.toppath, task.paths, split_items=[i.path for i in task.items]
+    )
 
 
 def _apply_choice(session: ImportSession, task: ImportTask) -> None:

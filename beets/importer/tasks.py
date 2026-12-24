@@ -318,6 +318,13 @@ class ImportTask(BaseImportTask):
         """Save the directory in the history for incremental imports."""
         ImportState().history_add(self.paths)
 
+    def update_history(self, session: ImportSession) -> None:
+        """Save the history unless this task was skipped to be retried later."""
+        if self.skip and session.config["incremental_skip_later"]:
+            session.skipped_items.update(i.path for i in self.items)
+        else:
+            self.save_history()
+
     # Logical decisions.
 
     @property
@@ -558,11 +565,8 @@ class ImportTask(BaseImportTask):
         # Update progress.
         if session.want_resume:
             self.save_progress()
-        if session.config["incremental"] and not (
-            # Should we skip recording to incremental list?
-            self.skip and session.config["incremental_skip_later"]
-        ):
-            self.save_history()
+        if session.config["incremental"]:
+            self.update_history(session)
 
         self.cleanup(
             copy=session.config["copy"].get(bool),
@@ -1117,20 +1121,27 @@ class SentinelImportTask(ImportTask):
     If only `toppath` is set the task indicates the end of a top-level
     directory import. If the `paths` argument is also given, the task
     indicates the progress in the `toppath` import.
+
+    If the items of `paths` were split up into several tasks, `split_items`
+    has their paths. `paths` is then added to the incremental history, unless
+    some of these items were skipped to be retried later.
     """
 
     def __init__(
         self,
         toppath: util.PathBytes | None,
         paths: Iterable[util.PathBytes] | None,
+        split_items: Iterable[util.PathBytes] = (),
     ) -> None:
         super().__init__(toppath, paths, ())
+        self.split_items = set(split_items)
         # TODO Remove the remaining attributes eventually
         self.is_album = True
         self.choice_flag = None
 
-    def save_history(self) -> None:
-        pass
+    def update_history(self, session: ImportSession) -> None:
+        if self.split_items and not self.split_items & session.skipped_items:
+            self.save_history()
 
     def save_progress(self) -> None:
         if not self.paths:
