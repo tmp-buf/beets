@@ -67,14 +67,16 @@ file. The available options are:
   This can be done either in pixels (``enforce_ratio: 10px``) or as a percentage
   of the longer edge (``enforce_ratio: 0.5%``). Default: ``no``.
 - **sources**: List of sources to search for images. An asterisk ``*`` expands
-  to all available sources. Default: ``filesystem coverart itunes amazon
-  albumart``, i.e., everything but ``wikipedia``, ``google``, ``fanarttv`` and
-  ``lastfm``. Enable those sources for more matches at the cost of some speed.
-  They are searched in the given order, thus in the default config, no remote
-  (Web) art source are queried if local art is found in the filesystem. To use a
-  local image as fallback, move it to the end of the list. For even more
-  fine-grained control over the search order, see the section on
-  :ref:`album-art-sources` below.
+  to all available sources. Default: ``filesystem coverart itunes albumart
+  cover_art_url``, i.e., everything but ``amazon``, ``wikipedia``, ``google``,
+  ``fanarttv``, ``lastfm`` and ``spotify``. Enable those sources for more
+  matches at the cost of some speed. Note that Amazon currently rejects image
+  requests made by beets, so ``amazon`` is unlikely to find anything. They are
+  searched in the given order, thus in the default config, no remote (Web) art
+  source are queried if local art is found in the filesystem. To use a local
+  image as fallback, move it to the end of the list. For even more fine-grained
+  control over the search order, see the section on :ref:`album-art-sources`
+  below.
 - **google_key**: Your Google API key (to enable the Google Custom Search
   backend). Default: None.
 - **google_engine**: The custom search engine to use. Default: The `beets custom
@@ -185,9 +187,9 @@ Album Art Sources
 -----------------
 
 By default, this plugin searches for art in the local filesystem as well as on
-the Cover Art Archive, the iTunes Store, Amazon, and AlbumArt.org, in that
-order. You can reorder the sources or remove some to speed up the process using
-the ``sources`` configuration option.
+the Cover Art Archive, the iTunes Store, and AlbumArt.org, in that order. You
+can reorder the sources or remove some to speed up the process using the
+``sources`` configuration option.
 
 When looking for local album art, beets checks for image files located in the
 same folder as the music files you're importing. Beets prefers to use an image

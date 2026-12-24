@@ -1308,7 +1308,6 @@ class FetchArtPlugin(plugins.BeetsPlugin, RequestMixin):
                     "filesystem",
                     "coverart",
                     "itunes",
-                    "amazon",
                     "albumart",
                     "cover_art_url",
                 ],
