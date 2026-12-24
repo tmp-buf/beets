@@ -7,7 +7,7 @@ from typing import cast
 import pytest
 
 from beets import plugins
-from beets.autotag import AlbumInfo, TrackInfo
+from beets.autotag import AlbumInfo, AlbumMatch, Distance, TrackInfo
 from beets.importer import ImportSession, SingletonImportTask
 from beets.library import Album
 from beets.test.helper import PluginTestHelper
@@ -261,6 +261,39 @@ class TestFtInTitlePluginFunctional(PluginTestHelper):
         assert info.artists_credit == ["Alice"]
         assert info.title == "Song feat. Bob"
         assert info.item_data["title"] == "Song feat. Bob"
+
+    @pytest.mark.parametrize(
+        "config, expected_artist, expected_title",
+        [
+            ({}, "Alicia", "Song feat. Bob"),
+            ({"drop": True}, "Alicia", "Song"),
+            ({"keep_in_artist": True}, "Alicia feat. Bob", "Song feat. Bob"),
+        ],
+    )
+    def test_artist_credit_does_not_restore_feature(
+        self, config, expected_artist, expected_title
+    ):
+        self.config["artist_credit"] = True
+        item = self.add_item(artist="Alicia", title="Song", albumartist="Alice")
+        info = TrackInfo(
+            artist="Alice feat. Bob",
+            artist_credit="Alicia feat. Bob",
+            artists=["Alice", "Bob"],
+            artists_credit=["Alicia", "Bob"],
+            title="Song",
+        )
+        album = AlbumInfo(artist="Alice", album="Album", tracks=[info])
+
+        with self.configure_plugin(config):
+            plugins.send("albuminfo_received", info=album)
+            # Both the importer and mbsync apply metadata this way.
+            AlbumMatch(Distance(), album, {item: info}).apply_metadata(
+                from_scratch=False
+            )
+
+        assert item.artist == item.artist_credit == expected_artist
+        assert item.artists == item.artists_credit == ["Alicia", "Bob"]
+        assert item.title == expected_title
 
     @pytest.mark.parametrize(
         "config, artist, title, expected_artist, expected_title",
