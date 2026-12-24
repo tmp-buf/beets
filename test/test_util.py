@@ -6,6 +6,7 @@ import platform
 import posixpath
 import re
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -341,6 +342,41 @@ class SafeMoveCopyTest(FilePathTestCase):
         util.copy(self.path, self.dest)
         assert self.dest.exists()
         assert self.path.exists()
+
+    def test_failed_copy_leaves_no_partial_file(self):
+        def copy_partially(src, dst):
+            Path(dst).write_bytes(b"partial")
+            raise OSError("disk error")
+
+        self.otherpath.write_bytes(b"original")
+        files = set(self.temp_path.iterdir())
+        with patch("shutil.copyfile", copy_partially):
+            with pytest.raises(util.FilesystemError, match="disk error"):
+                util.copy(self.path, self.dest)
+            with pytest.raises(util.FilesystemError, match="disk error"):
+                util.copy(self.path, self.otherpath, replace=True)
+
+        assert set(self.temp_path.iterdir()) == files
+        assert self.otherpath.read_bytes() == b"original"
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions")
+    def test_copy_permissions(self):
+        self.path.chmod(0o600)
+        self.otherpath.chmod(0o640)
+        umask = os.umask(0o022)
+        try:
+            util.copy(self.path, self.dest)
+        finally:
+            os.umask(umask)
+        util.copy(self.path, self.otherpath, replace=True)
+
+        assert self.dest.stat().st_mode & 0o777 == 0o644
+        assert self.otherpath.stat().st_mode & 0o777 == 0o640
+
+    def test_copy_to_longest_file_name(self):
+        dest = self.temp_path / ("a" * 251 + ".mp3")
+        util.copy(self.path, dest)
+        assert dest.exists()
 
     @NEEDS_REFLINK
     def test_successful_reflink(self):

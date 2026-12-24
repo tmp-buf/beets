@@ -511,6 +511,9 @@ def copy(path: PathLike, dest: PathLike, replace: bool = False) -> None:
     exists, raises a FilesystemError unless `replace` is True. Has no
     effect if `path` is the same as `dest`. Paths are translated to
     system paths before the syscall.
+
+    The data goes to a temporary file next to `dest` first, so that a failure
+    never leaves a truncated `dest` behind.
     """
     if samefile(path, dest):
         return
@@ -518,8 +521,28 @@ def copy(path: PathLike, dest: PathLike, replace: bool = False) -> None:
     str_dest = syspath(dest)
     if not replace and os.path.exists(str_dest):
         raise FilesystemError("file exists", "copy", (str_path, str_dest))
+    # Write through symlinks instead of replacing them.
+    str_target = (
+        os.path.realpath(str_dest) if os.path.islink(str_dest) else str_dest
+    )
+    prefix = beets.config["tempfile_prefix"].get(Optional(str))
+    # Leave out the file name, since it may already have the maximum length.
+    str_tmp = os.path.join(
+        os.path.dirname(str_target),
+        f"{'.' if prefix is None else prefix}{os.urandom(8).hex()}.beets",
+    )
     try:
-        shutil.copyfile(str_path, str_dest)
+        try:
+            # Unlike the tempfile module, this applies the default permissions.
+            shutil.copyfile(str_path, str_tmp)
+            if os.path.exists(str_target):
+                with suppress(OSError):
+                    shutil.copymode(str_target, str_tmp)
+            os.replace(str_tmp, str_target)
+        except BaseException:
+            with suppress(OSError):
+                os.remove(str_tmp)
+            raise
     except OSError as exc:
         raise FilesystemError(
             exc, "copy", (str_path, str_dest), traceback.format_exc()
