@@ -171,9 +171,7 @@ def _delete_library_file(
     if lib.contains(path):
         log.debug("deleting {} {}", description, path)
         util.remove(path)
-        util.prune_dirs(
-            path.parent, lib.directory, clutter=config["clutter"].as_str_seq()
-        )
+        lib.prune_dirs(path.parent)
 
 
 class BaseImportTask:
@@ -859,11 +857,16 @@ class ImportTask(BaseImportTask):
         call when the file in question may not have been removed.
         """
         if self.toppath and not os.path.exists(util.syspath(filename)):
-            util.prune_dirs(
-                os.path.dirname(os.fsdecode(filename)),
-                self.toppath,
-                clutter=config["clutter"].as_str_seq(),
-            )
+            directory = os.path.dirname(os.fsdecode(filename))
+            lib = next((i._db for i in self.items if i._db), None)
+            if lib:
+                lib.prune_dirs(directory, self.toppath)
+            else:
+                util.prune_dirs(
+                    directory,
+                    self.toppath,
+                    clutter=config["clutter"].as_str_seq(),
+                )
 
 
 class SingletonImportTask(ImportTask):

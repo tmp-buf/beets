@@ -1810,6 +1810,22 @@ class TestItemPruneDirsClutter(TestHelper):
 
         assert not old_dir.exists()
 
+    def test_remove_keeps_library_files_matching_clutter(self, config):
+        """Remaining tracks and album art survive a permissive pattern."""
+        config["clutter"] = ["*"]
+        album = self.add_album_fixture(track_count=2)
+        album.set_art(bytes(_common.RSRC / "abbey.jpg"))
+        album.store()
+        removed, kept = album.items()
+
+        removed.remove(delete=True)
+        assert kept.filepath.exists()
+
+        # The art is still referenced, although the last track moves away.
+        kept.artist = "new artist"
+        kept.move(with_album=False)
+        assert album.art_filepath.exists()
+
 
 class TestParseQuery:
     def test_parse_invalid_query_string(self):

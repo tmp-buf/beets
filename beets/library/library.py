@@ -12,10 +12,11 @@ import platformdirs
 
 import beets
 from beets import config, context, dbcore
-from beets.dbcore.query import Query
+from beets.dbcore.pathutils import expand_path_from_db
+from beets.dbcore.query import PathQuery, Query
 from beets.dbcore.sort import NullSort
 from beets.exceptions import UserError
-from beets.util import normpath
+from beets.util import normpath, prune_dirs, syspath
 from beets.util.pathformats import get_path_formats
 
 from . import migrations
@@ -119,6 +120,40 @@ class Library(dbcore.Database):
         """Return whether the given path is in the library's directory."""
         path = obj if isinstance(obj, Path) else obj.filepath
         return path.is_relative_to(self.directory)
+
+    def _has_files_in(self, directory: Path) -> bool:
+        """Return whether `directory` holds existing files of the library.
+
+        Entries whose file is gone are ignored, since files get moved before
+        their new paths are stored.
+        """
+        with self.music_dir_context(), self.transaction() as tx:
+            for table, field in (("items", "path"), ("albums", "artpath")):
+                clause, params = PathQuery(
+                    field, os.fsencode(directory)
+                ).col_clause()
+                rows = tx.query(
+                    f"SELECT {field} FROM {table} WHERE {clause}", params
+                )
+                if any(
+                    os.path.exists(syspath(expand_path_from_db(bytes(row[0]))))
+                    for row in rows
+                ):
+                    return True
+        return False
+
+    def prune_dirs(self, path: PathLike, root: PathLike | None = None) -> None:
+        """Remove `path` and its ancestors below `root` (by default, the
+        library directory) as long as they are empty or only hold clutter.
+
+        Directories containing files that belong to the library are kept.
+        """
+        prune_dirs(
+            path,
+            root or self.directory,
+            clutter=beets.config["clutter"].as_str_seq(),
+            is_protected=self._has_files_in,
+        )
 
     # Adding objects to the database.
 
