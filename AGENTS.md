@@ -1,12 +1,12 @@
 # AGENTS.md
 
-Guide for AI coding agents working in this customized Beets repository (`/home/null/src/git/beets`).
+Guide for AI coding agents working in this customized Beets repository.
 
 ---
 
 ## 1. Repository & Branch Workflow
 
-- **Upstream remote**: `origin` points directly to `https://github.com/beetbox/beets.git`.
+- **Remotes**: `origin` is upstream (`https://github.com/beetbox/beets.git`, fetch only); `fork` is `https://github.com/tmp-buf/beets.git` and the default push target (`remote.pushDefault = fork`).
 - **Branch layout**:
   - `master`: Clean mirror of `origin/master`. **Never commit custom work directly to `master`.**
   - `perf-and-matching`: Active custom branch containing performance optimizations and bulk-import matching improvements, organized into logical commits.
@@ -15,8 +15,9 @@ Guide for AI coding agents working in this customized Beets repository (`/home/n
   git fetch origin
   git checkout master && git pull --ff-only
   git checkout perf-and-matching && git rebase master
+  git push fork master && git push --force-with-lease fork perf-and-matching
   ```
-  (Or `git merge master` if you prefer not to rewrite commit hashes.)
+  (Or `git merge master` and a plain push if you prefer not to rewrite published commit hashes.)
 - Keep new commits focused and atomic by subsystem (CLI, core/templates, dbcore/library, importer, network/MB, autotag/matching, tests) so future rebases onto upstream remain clean.
 
 ---
@@ -42,6 +43,7 @@ BEETSDIR=/tmp/beets_test_cfg .venv/bin/pytest -p no:cov -q test/autotag/ test/pl
 ```
 
 **Test suite notes:**
+- `test/plugins/test_autobpm.py` fails at collection unless the `autobpm` extra (`librosa`) is installed.
 - `test/extra/test_release.py::test_convert_rst_to_md` requires pre-built Sphinx HTML (`docs/_build/html/objects.inv`) and is expected to be ignored unless docs were built.
 - `test/plugins/test_edit.py` (`EditCommandTest.*`) asserts that `mtime` changes after a mocked edit; on fast Linux filesystems with coarse mtime ticks under heavy `xdist` parallelism, it can occasionally flake when setup and edit occur within the same timestamp tick. Re-running `test/plugins/test_edit.py` verifies it directly.
 
