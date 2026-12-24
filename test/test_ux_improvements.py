@@ -38,6 +38,23 @@ class UXTest(IOMixin, BeetsTestCase):
             )
         assert unresolved_skips(log) == [a]
 
+    def test_retry_skipped_ignores_incremental_history(self):
+        album, other = (self.temp_path / name for name in ("a", "b"))
+        for path in (album, other):
+            _track(str(path), path.name)
+        self.config["import"]["log"] = str(self.temp_path / "import.log")
+        args = ("import", "-qi", "--quiet-fallback")
+        self.run_command(*args, "skip", str(album))
+        self.run_command(*args, "asis", str(other))
+        assert [i.album for i in self.lib.items()] == ["b"]
+
+        self.run_command(*args, "asis", str(album))
+        assert [i.album for i in self.lib.items()] == ["b"]
+
+        self.run_command(*args, "asis", "--retry-skipped", str(other))
+        assert {i.album for i in self.lib.items()} == {"a", "b"}
+        assert len(self.lib.items()) == 2
+
     def test_numbered_disc_folders_with_shared_album_merge(self):
         root = os.path.join(str(self.temp_path), "Album")
         _track(os.path.join(root, "01. Moon"), "Powers")
