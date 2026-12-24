@@ -3,13 +3,14 @@ from __future__ import annotations
 import fnmatch
 import os
 import shlex
+import shutil
 import sys
 from typing import TYPE_CHECKING
 
 import pytest
 from mediafile import MediaFile
 
-from beets import util
+from beets import plugins, util
 from beets.library import Item
 from beets.test import _common
 from beets.test.helper import (
@@ -83,6 +84,57 @@ class TestImportConvert(AsIsImporterMixin, ImportHelper, ConvertPluginHelper):
                 assert len(fnmatch.filter(filenames, "*.mp3")) == 0, (
                     f"Non-empty import directory {util.displayable_path(path)}"
                 )
+
+
+class TestImportConvertKeep(
+    AsIsImporterMixin, ImportHelper, ConvertPluginHelper
+):
+    """Copies made on import include the album art (#5901)."""
+
+    preload_plugin = False
+
+    def setup_beets(self):
+        super().setup_beets()
+        self.config["convert"] = {
+            "dest": str(self.convert_dest),
+            "command": self.tagged_copy_cmd("convert"),
+            "max_bitrate": 1,
+            "auto_keep": True,
+            "copy_album_art": True,
+        }
+        self.config["fetchart"]["sources"] = ["filesystem"]
+
+    @pytest.fixture(params=["convert fetchart", "fetchart convert"])
+    def plugins(self, request):
+        # `load_plugins` only loads `self.plugin` when it is defined
+        self.config["plugins"] = request.param.split()
+        plugins.load_plugins()
+
+    @pytest.mark.parametrize("embed", [True, False])
+    @pytest.mark.usefixtures("plugins")
+    def test_album_art(self, embed):
+        self.config["convert"]["embed"] = embed
+        art = _common.RSRC / "image-2x3.jpg"
+        shutil.copy(art, self.import_path / "album" / "cover.jpg")
+
+        self.run_asis_importer()
+
+        assert not self.file_endswith(
+            self.lib.items().get().filepath, "convert"
+        )
+        (track,) = self.convert_dest.rglob("*.mp3")
+        (cover,) = self.convert_dest.rglob("cover.jpg")
+        assert cover.parent == track.parent
+        assert cover.read_bytes() == art.read_bytes()
+        images = MediaFile(track).images or []
+        assert [i.data for i in images] == ([art.read_bytes()] if embed else [])
+
+    def test_singleton(self):
+        self.load_plugins()
+
+        self.run_asis_importer(singletons=True)
+
+        assert len(list(self.convert_dest.rglob("*.mp3"))) == 1
 
 
 class ConvertCommand:

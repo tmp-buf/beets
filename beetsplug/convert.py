@@ -119,9 +119,13 @@ class ConvertPlugin(BeetsPlugin):
                 "keep_new": False,
             }
         )
-        self.early_import_stages = [self.auto_convert, self.auto_convert_keep]
+        self.early_import_stages = [self.auto_convert]
 
         self.register_listener("import_task_files", self._cleanup)
+        # Album art is only put in place by `import_task_files` listeners, so
+        # copies which include it must be made once these are done.
+        self.register_listener("album_imported", self.auto_convert_keep_album)
+        self.register_listener("item_imported", self.auto_convert_keep_item)
 
     def commands(self) -> list[ui.Subcommand]:
         cmd = ui.Subcommand("convert", help="convert to external location")
@@ -306,16 +310,21 @@ class ConvertPlugin(BeetsPlugin):
                 task.imported_items(),
             )
 
-    def auto_convert_keep(
-        self, session: ImportSession, task: ImportTask
-    ) -> None:
+    def auto_convert_keep_album(self, lib: Library, album: Album) -> None:
         if self.config["auto_keep"]:
-            items = task.imported_items()
+            converted = self._auto_convert_keep(album.items())
+            if converted and self.config["copy_album_art"]:
+                self.copy_album_art(album)
 
-            # Filter items based on should_transcode function
-            items = [item for item in items if self.should_transcode(item)]
+    def auto_convert_keep_item(self, lib: Library, item: Item) -> None:
+        if self.config["auto_keep"]:
+            self._auto_convert_keep([item])
 
-            self._parallel_convert(items, keep_new=False)
+    def _auto_convert_keep(self, items: Iterable[Item]) -> bool:
+        """Convert items which need transcoding, return whether any did."""
+        items = [item for item in items if self.should_transcode(item)]
+        self._parallel_convert(items, keep_new=False)
+        return bool(items)
 
     # Utilities converted from functions to methods on logging overhaul
 

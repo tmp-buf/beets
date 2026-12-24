@@ -107,7 +107,8 @@ The available options are:
 - **tmpdir**: The directory where temporary files will be stored during import.
   Default: none (system default),
 - **copy_album_art**: Copy album art when copying or transcoding albums matched
-  using the ``-a`` option. Default: ``no``.
+  using the ``-a`` option, or converted on import with ``auto_keep``. Default:
+  ``no``.
 - **album_art_maxwidth**: Downscale album art if it's too big. The resize
   operation reduces image width to at most ``maxwidth`` pixels while preserving
   the aspect ratio. The specified image size will apply to both embedded album
