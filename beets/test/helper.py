@@ -29,7 +29,7 @@ from mediafile import Image, MediaFile
 
 import beets
 import beets.plugins
-from beets import importer, util
+from beets import importer, metadata_plugins, util
 from beets.autotag import AlbumInfo, TrackInfo
 from beets.importer import ImportSession
 from beets.library import Item, Library
@@ -467,6 +467,10 @@ class PluginMixin(ConfigMixin):
         beets.plugins.BeetsPlugin._raw_listeners.clear()
         self.config["plugins"] = []
         beets.plugins._instances.clear()
+        # These caches would otherwise hand unloaded plugins to later tests.
+        metadata_plugins.find_metadata_source_plugins.cache_clear()
+        metadata_plugins.get_metadata_source.cache_clear()
+        metadata_plugins.get_penalty.cache_clear()
 
     @contextmanager
     def configure_plugin(self, config: Any) -> Iterator[None]:

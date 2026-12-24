@@ -1563,7 +1563,7 @@ class TestImportDuplicateAlbum(PluginMixin, ImportHelper):
         """The merged album keeps its art, whichever track sorts first."""
         album = self.lib.albums().get()
         item = album.items().get()
-        item.track = 9
+        item.disc = item.track = 9
         item.store()
         album.set_art(_common.RSRC / "abbey.jpg")
         album["flex"] = "kept"

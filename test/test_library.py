@@ -1608,7 +1608,9 @@ class TestTemplate(PytestItemHelper):
 
 class TestUnicodePath(PytestItemHelper):
     def test_unicode_path(self, item_in_db):
-        item_in_db.path = _common.RSRC / "unicode\u2019d.mp3"
+        path = self.temp_path / "unicode\u2019d.mp3"
+        shutil.copyfile(_common.RSRC / path.name, path)
+        item_in_db.path = path
         # If there are any problems with unicode paths, we will raise
         # here and fail.
         item_in_db.read()
