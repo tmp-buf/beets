@@ -163,7 +163,7 @@ def resolve_upgrade_target(
     return kept, superseded, [album_id] if album_id else []
 
 
-def _resolve_parent(path: util.PathBytes) -> util.PathBytes:
+def resolve_parent(path: util.PathBytes) -> util.PathBytes:
     """Resolve symlinks in the directory part of `path`.
 
     The file itself is not resolved: a link to a file is a separate directory
@@ -436,7 +436,7 @@ class ImportTask(BaseImportTask):
         paths = {os.path.realpath(item.path) for item in self.items}
         album = getattr(self, "album", None)
         if album and album.artpath:
-            paths.add(_resolve_parent(album.artpath))
+            paths.add(resolve_parent(album.artpath))
         inodes = set()
         for path in paths:
             with suppress(OSError):
@@ -447,7 +447,7 @@ class ImportTask(BaseImportTask):
     def _is_incoming_file(self, path: Path) -> bool:
         """Check whether deleting `path` would delete a file of this task."""
         paths, inodes = self._incoming_files
-        if _resolve_parent(os.fsencode(path)) in paths:
+        if resolve_parent(os.fsencode(path)) in paths:
             return True
         try:
             stat = os.lstat(util.syspath(path))
@@ -680,8 +680,8 @@ class ImportTask(BaseImportTask):
             # The same files may be spelled differently, e.g. when imported
             # through a symlinked directory.
             if not (
-                {_resolve_parent(p) for p in album_paths}
-                <= {_resolve_parent(p) for p in task_paths}
+                {resolve_parent(p) for p in album_paths}
+                <= {resolve_parent(p) for p in task_paths}
             ):
                 duplicates.append(album)
 
@@ -800,6 +800,15 @@ class ImportTask(BaseImportTask):
                 and hasattr(self, "album")
                 and self.album.artpath
             ):
+                if art_operation == util.MoveOperation.MOVE and any(
+                    a.id != self.album.id
+                    for a in session.lib.albums(
+                        PathQuery("artpath", self.album.artpath)
+                    )
+                ):
+                    # The art was inherited in a partial re-import, but the
+                    # old album is still there and needs it too.
+                    art_operation = util.MoveOperation.COPY
                 self.album.move_art(art_operation, item_dir=moved_item_dir)
                 self.album.store(inherit=False)
 
@@ -1058,9 +1067,9 @@ class SingletonImportTask(ImportTask):
         found_items = []
         for other_item in lib.items(dup_query):
             # Existing items not considered duplicates.
-            if other_item.path != self.item.path and _resolve_parent(
+            if other_item.path != self.item.path and resolve_parent(
                 other_item.path
-            ) != _resolve_parent(self.item.path):
+            ) != resolve_parent(self.item.path):
                 found_items.append(other_item)
         return found_items
 

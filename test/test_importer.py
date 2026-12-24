@@ -2761,6 +2761,46 @@ class ReimportTest(AutotagImportTestCase):
         assert len(self.lib.items()) == 1
         assert self._item().filepath.exists()
 
+    def _reimport_first_of_two(self, import_dir, **config):
+        self._album().remove()
+        album = self.add_album_fixture(track_count=2)
+        album.set_art(bytes(_common.RSRC / "abbey.jpg"))
+        album.store()
+        for item in album.items():
+            item.write()
+        first = album.items().get().filepath
+        self.setup_importer(
+            import_dir=import_dir / first.relative_to(self.lib_path),
+            autotag=False,
+            move=True,
+            **config,
+        )
+        self.importer.run()
+        for item in self.lib.items():
+            assert item.filepath.exists()
+
+    @pytest.mark.skipif(not _common.HAVE_SYMLINK, reason="need symlinks")
+    def test_merge_partial_reimport_through_symlink(self):
+        """A file may not end up in the merged album twice."""
+        link = self.temp_path / "link"
+        link.symlink_to(self.lib_path, target_is_directory=True)
+
+        self._reimport_first_of_two(link, duplicate_action="merge")
+
+        assert len(self.lib.albums()) == 1
+        assert len(self.lib.items()) == 2
+        assert len({i.path for i in self.lib.items()}) == 2
+
+    def test_keep_partial_reimport_leaves_art_with_old_album(self):
+        self.lib.path_formats = [("default", "$album%aunique{}/$title")]
+
+        self._reimport_first_of_two(self.lib_path, duplicate_action="keep")
+
+        old, new = self.lib.albums()
+        assert old.art_filepath != new.art_filepath
+        assert old.art_filepath.exists()
+        assert new.art_filepath.exists()
+
     def test_reimport_renames_survive_wildcard_clutter(self):
         """Renamed files are not clutter, although they are stored later."""
         self.config["clutter"] = ["*"]
