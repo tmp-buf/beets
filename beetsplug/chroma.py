@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import heapq
 import inspect
+import logging
 import re
 from collections import defaultdict
 from functools import cached_property, partial
@@ -63,6 +64,9 @@ _acoustids: dict[bytes, str] = {}
 
 # Whether the user was already told that the user API key is missing.
 _warned_missing_apikey = False
+
+# Error messages from the AcoustID API which the user was already told about.
+_reported_errors: set[str] = set()
 
 
 def prefix(it: Iterable[Any], count: int) -> Iterator[Any]:
@@ -175,7 +179,13 @@ def acoustid_match(log: Logger, path: bytes) -> None:
 
     # Ensure the response is usable and parse it.
     if res["status"] != "ok":
-        log.debug("AcoustID lookup error: {}", res.get("error"))
+        # For example an invalid user API key, which affects every lookup.
+        message = (res.get("error") or {}).get("message", "unknown error")
+        level = (
+            logging.DEBUG if message in _reported_errors else logging.WARNING
+        )
+        _reported_errors.add(message)
+        log.log(level, "AcoustID lookup error: {}", message)
         return
     if not res.get("results"):
         log.debug("no match found")

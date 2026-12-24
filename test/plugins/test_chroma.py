@@ -2,7 +2,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from beets import metadata_plugins
+from beets import logging, metadata_plugins
 from beets.autotag import AlbumInfo, TrackInfo, assign_items, track_distance
 from beets.library import Item
 from beets.test.helper import ImportHelper, IOMixin, PluginMixin
@@ -170,6 +170,27 @@ class TestLookupUserKey:
         assert lookup.call_count == 2
         self.log.warning.assert_called_once()
         assert "acoustid.apikey" in self.log.warning.call_args.args[0]
+
+    def test_api_error_warns_once(self, monkeypatch, caplog):
+        """A rejected key is visible, since it disables every lookup."""
+        monkeypatch.setattr(chroma, "_reported_errors", set())
+        error = {"code": 6, "message": "invalid user API key"}
+        response = {"status": "error", "error": error}
+        monkeypatch.setattr(
+            acoustid, "_api_request", MagicMock(return_value=response)
+        )
+        self.config["acoustid"]["apikey"] = "wrong"
+        log = logging.getLogger("beets.chroma_test")
+
+        with caplog.at_level("DEBUG", logger=log.name):
+            chroma.acoustid_match(log, b"/file1")
+            chroma.acoustid_match(log, b"/file2")
+
+        assert [
+            r.levelname
+            for r in caplog.records
+            if "invalid user API key" in r.getMessage()
+        ] == ["WARNING", "DEBUG"]
 
 
 class TestFingerprintItem:
