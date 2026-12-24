@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import threading
 from collections import defaultdict
 from functools import cached_property
 from shlex import quote as shell_quote
@@ -78,7 +79,9 @@ class SmartPlaylistPlugin(plugins.BeetsPlugin):
 
         self.config["prefix"].redact = True  # May contain username/password.
         self._matched_playlists: set[PlaylistMatch] = set()
-        self._unmatched_playlists: set[PlaylistMatch] = set()
+        # None until the queries are built, see `db_change`.
+        self._unmatched_playlists: set[PlaylistMatch] | None = None
+        self._build_lock = threading.Lock()
         # validate output format
         self.config["output"].get(confuse.Choice(["m3u", "extm3u"]))
 
@@ -200,7 +203,7 @@ class SmartPlaylistPlugin(plugins.BeetsPlugin):
     def update_cmd(
         self, lib: Library, opts: SmartPlaylistCLIOpts, args: list[str]
     ) -> None:
-        self.build_queries()
+        unmatched_playlists = self.build_queries()
         if args:
             args_set = set(args)
             for a in list(args_set):
@@ -209,11 +212,11 @@ class SmartPlaylistPlugin(plugins.BeetsPlugin):
 
             playlists = {
                 (name, q, a_q)
-                for name, q, a_q in self._unmatched_playlists
+                for name, q, a_q in unmatched_playlists
                 if name in args_set
             }
             if not playlists:
-                unmatched = [name for name, _, _ in self._unmatched_playlists]
+                unmatched = [name for name, _, _ in unmatched_playlists]
                 unmatched.sort()
                 quoted_names = " ".join(shell_quote(name) for name in unmatched)
                 raise UserError(
@@ -221,9 +224,9 @@ class SmartPlaylistPlugin(plugins.BeetsPlugin):
                 )
 
             self._matched_playlists = playlists
-            self._unmatched_playlists -= playlists
+            unmatched_playlists -= playlists
         else:
-            self._matched_playlists = self._unmatched_playlists
+            self._matched_playlists = unmatched_playlists
 
         self.config.set(vars(opts))
         self.update_playlists(lib)
@@ -244,9 +247,9 @@ class SmartPlaylistPlugin(plugins.BeetsPlugin):
         )
         return queries_and_sorts, None
 
-    def build_queries(self) -> None:
+    def build_queries(self) -> set[PlaylistMatch]:
         """
-        Instantiate queries for the playlists.
+        Instantiate queries for the playlists and return them.
 
         Each playlist has 2 queries: one for items, one for albums, each with a
         sort. We must also remember its name. _unmatched_playlists is a set of
@@ -259,7 +262,7 @@ class SmartPlaylistPlugin(plugins.BeetsPlugin):
           is a single item or a list with 1 element
         - it will be None when there are multiple items in a query
         """
-        self._unmatched_playlists = set()
+        unmatched: set[PlaylistMatch] = set()
         self._matched_playlists = set()
 
         for playlist in self.config["playlists"].get(list):
@@ -276,7 +279,10 @@ class SmartPlaylistPlugin(plugins.BeetsPlugin):
                 )
                 continue
 
-            self._unmatched_playlists.add((playlist["name"], q_match, a_match))
+            unmatched.add((playlist["name"], q_match, a_match))
+
+        self._unmatched_playlists = unmatched
+        return unmatched
 
     def _matches_query(self, model: LibModel, query: PlaylistQuery) -> bool:
         if not query:
@@ -295,17 +301,19 @@ class SmartPlaylistPlugin(plugins.BeetsPlugin):
         return False
 
     def db_change(self, lib: Library, model: LibModel) -> None:
-        if self._unmatched_playlists is None:
-            self.build_queries()
+        # The importer sends this event from several threads.
+        with self._build_lock:
+            unmatched = self._unmatched_playlists
+            if unmatched is None:
+                unmatched = self.build_queries()
 
-        for playlist in self._unmatched_playlists:
+        for playlist in tuple(unmatched):
             n, (q, _), (a_q, _) = playlist
             if self.matches(model, q, a_q):
                 self._log.debug("{} will be updated because of {}", n, model)
                 self._matched_playlists.add(playlist)
+                unmatched.discard(playlist)
                 self.register_listener("cli_exit", self.update_playlists)
-
-        self._unmatched_playlists -= self._matched_playlists
 
     @staticmethod
     def get_queries(

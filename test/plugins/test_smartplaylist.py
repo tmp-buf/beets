@@ -31,7 +31,7 @@ class SmartPlaylistTest(PlaylistDirMixin, BeetsTestCase):
     def test_build_queries(self):
         spl = SmartPlaylistPlugin()
         assert spl._matched_playlists == set()
-        assert spl._unmatched_playlists == set()
+        assert spl._unmatched_playlists is None
 
         self.config["smartplaylist"]["playlists"].set([])
         spl.build_queries()
@@ -390,6 +390,19 @@ class SmartPlaylistCLITest(PlaylistDirMixin, IOMixin, PluginTestCase):
         m3u_path.unlink()
 
         self.run_with_output("splupdate")
+        for name in ("my_playlist.m3u", "all.m3u"):
+            assert (
+                self.playlist_dir / name
+            ).read_bytes() == self.item.path + b"\n"
+
+    def test_auto_update_on_database_change(self):
+        """Playlists matching a changed item are updated on exit (#7280)."""
+        # Reload, since `setUp` changed the database before the configuration
+        self.unload_plugins()
+        self.load_plugins()
+
+        self.run_command("modify", "-y", "-W", "-M", "year=1999")
+
         for name in ("my_playlist.m3u", "all.m3u"):
             assert (
                 self.playlist_dir / name
