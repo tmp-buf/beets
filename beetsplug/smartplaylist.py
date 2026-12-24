@@ -309,7 +309,15 @@ class SmartPlaylistPlugin(plugins.BeetsPlugin):
 
         for playlist in tuple(unmatched):
             n, (q, _), (a_q, _) = playlist
-            if self.matches(model, q, a_q):
+            try:
+                matches = self.matches(model, q, a_q)
+            except (LookupError, ValueError):
+                # Albums are added and removed while they have no items, when
+                # fields such as `path` cannot be computed. Assume a match,
+                # since a needless update does no harm.
+                matches = True
+
+            if matches:
                 self._log.debug("{} will be updated because of {}", n, model)
                 self._matched_playlists.add(playlist)
                 unmatched.discard(playlist)
