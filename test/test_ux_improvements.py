@@ -7,11 +7,16 @@ from unittest.mock import patch
 
 from mediafile import MediaFile
 
+from beets.importer import Action, DuplicateAction, ImportTask
 from beets.importer.tasks import albums_in_dir
 from beets.test import _common
 from beets.test.helper import BeetsTestCase, IOMixin
 from beets.ui.commands.import_ import unresolved_skips
-from beets.ui.commands.import_.session import source_badge, track_count
+from beets.ui.commands.import_.session import (
+    TerminalImportSession,
+    source_badge,
+    track_count,
+)
 from beets.ui.commands.list import print_table
 from beetsplug.doctor import incomplete_albums, scan_directory
 
@@ -54,6 +59,19 @@ class UXTest(IOMixin, BeetsTestCase):
         self.run_command(*args, "asis", "--retry-skipped", str(other))
         assert {i.album for i in self.lib.items()} == {"a", "b"}
         assert len(self.lib.items()) == 2
+
+    def test_summary_counts_skipped_duplicate_once(self):
+        session = TerminalImportSession(self.lib, None, [b"/x"], None)
+        for logged_first in (True, False):  # False: `import -A`
+            session.tally.clear()
+            task = ImportTask(None, [b"/x"], [])
+            task.choice_flag = Action.ASIS
+            if logged_first:
+                session.log_choice(task)
+            task.duplicate_action = DuplicateAction.SKIP
+            session.log_choice(task, duplicate=True)
+            assert +session.tally == {"duplicates": 1, "skipped": 1}
+            assert session.tally["as-is"] == 0
 
     def test_numbered_disc_folders_with_shared_album_merge(self):
         root = os.path.join(str(self.temp_path), "Album")
