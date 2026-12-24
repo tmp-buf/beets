@@ -1308,6 +1308,7 @@ class Item(LibModel):
         basedir: bytes | None = None,
         with_album: bool = True,
         store: bool = True,
+        prune: bool = True,
     ) -> None:
         """Move the item to its designated location within the library
         directory (provided by destination()).
@@ -1329,6 +1330,9 @@ class Item(LibModel):
         as a side effect.
         If `store` is `False` however, the item won't be stored and it will
         have to be manually stored after invoking this method.
+
+        Unless `prune` is `False`, the vacated directory is removed if it is
+        left empty.
         """
         dest = self.destination(basedir=basedir)
 
@@ -1366,8 +1370,15 @@ class Item(LibModel):
                     album.store()
 
         # Prune vacated directory.
-        if operation == MoveOperation.MOVE:
-            self.db.prune_dirs(os.path.dirname(old_path))
+        old_dir = Path(os.fsdecode(old_path)).parent
+        if (
+            prune
+            and operation == MoveOperation.MOVE
+            # The new path may not be stored yet, so the library can't tell
+            # that this file is in use.
+            and not self.filepath.is_relative_to(old_dir)
+        ):
+            self.db.prune_dirs(old_dir)
 
     # Templating.
 
