@@ -5,6 +5,7 @@ autotagger. Requires the pyacoustid library.
 from __future__ import annotations
 
 import heapq
+import inspect
 import re
 from collections import defaultdict
 from functools import cached_property, partial
@@ -60,6 +61,9 @@ _matches: dict[bytes, tuple[list[str], list[str]]] = {}
 _fingerprints: dict[bytes, str] = {}
 _acoustids: dict[bytes, str] = {}
 
+# Whether the user was already told that the user API key is missing.
+_warned_missing_apikey = False
+
 
 def prefix(it: Iterable[Any], count: int) -> Iterator[Any]:
     """Truncate an iterable to at most `count` items."""
@@ -94,6 +98,48 @@ def releases_key(
     return (year, month, day, country_key)
 
 
+def _user_apikey() -> str | None:
+    """Return the configured AcoustID user API key, if any."""
+    try:
+        return config["acoustid"]["apikey"].as_str() or None
+    except confuse.ConfigError:
+        return None
+
+
+def _lookup(log: Logger, fp: str, duration: float) -> JSONDict:
+    """Look up a fingerprint, identifying the user when a key is configured."""
+    global _warned_missing_apikey
+
+    meta, timeout = "recordings releases", 10
+    userkey = _user_apikey()
+    if not userkey:
+        if not _warned_missing_apikey:
+            _warned_missing_apikey = True
+            log.warning(
+                "no AcoustID user API key configured: AcoustID rejects "
+                "fingerprint lookups without one from January 1, 2027. Get a "
+                "key at https://acoustid.org/api-key and set acoustid.apikey"
+            )
+        return acoustid.lookup(API_KEY, fp, duration, meta, timeout)
+
+    if "userkey" in inspect.signature(acoustid.lookup).parameters:
+        return acoustid.lookup(
+            API_KEY, fp, duration, meta, timeout, userkey=userkey
+        )
+
+    # This pyacoustid release cannot send the user key with lookups, so build
+    # the request here and reuse its rate limiting and error handling.
+    params = {
+        "format": "json",
+        "client": API_KEY,
+        "user": userkey,
+        "duration": int(duration),
+        "fingerprint": fp,
+        "meta": meta,
+    }
+    return acoustid._api_request(acoustid._get_lookup_url(), params, timeout)
+
+
 def acoustid_match(log: Logger, path: bytes) -> None:
     """Gets metadata for a file from Acoustid and populates the
     _matches, _fingerprints, and _acoustids dictionaries accordingly.
@@ -117,9 +163,7 @@ def acoustid_match(log: Logger, path: bytes) -> None:
     fp = fp.decode()
     _fingerprints[path] = fp
     try:
-        res = acoustid.lookup(
-            API_KEY, fp, duration, meta="recordings releases", timeout=10
-        )
+        res = _lookup(log, fp, duration)
     except acoustid.AcoustidError as exc:
         log.debug(
             "fingerprint matching {} failed: {}",
@@ -130,7 +174,10 @@ def acoustid_match(log: Logger, path: bytes) -> None:
     log.debug("chroma: fingerprinted {}", util.displayable_path(repr(path)))
 
     # Ensure the response is usable and parse it.
-    if res["status"] != "ok" or not res.get("results"):
+    if res["status"] != "ok":
+        log.debug("AcoustID lookup error: {}", res.get("error"))
+        return
+    if not res.get("results"):
         log.debug("no match found")
         return
     result = res["results"][0]  # Best match.
