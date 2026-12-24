@@ -279,9 +279,10 @@ def user_query(session: ImportSession, task: ImportTask) -> StageReturn:
     _resolve_duplicates(session, task)
 
     if task.duplicate_action is DuplicateAction.MERGE:
-        merged_task = _merge_duplicates(session, task)
         return _extend_pipeline(
-            [merged_task], lookup_candidates(session), user_query(session)
+            _merge_duplicates(session, task),
+            lookup_candidates(session),
+            user_query(session),
         )
 
     _apply_choice(session, task)
@@ -306,8 +307,9 @@ def import_asis(session: ImportSession, task: ImportTask) -> StageReturn:
     _resolve_duplicates(session, task)
 
     if task.duplicate_action is DuplicateAction.MERGE:
-        merged_task = _merge_duplicates(session, task)
-        return _extend_pipeline([merged_task], import_asis(session))
+        return _extend_pipeline(
+            _merge_duplicates(session, task), import_asis(session)
+        )
 
     _apply_choice(session, task)
     return task
@@ -488,9 +490,13 @@ def _freshen_items(items: Iterable[library.Item]) -> None:
         item.album_id = None
 
 
-def _merge_duplicates(session: ImportSession, task: ImportTask) -> ImportTask:
+def _merge_duplicates(
+    session: ImportSession, task: ImportTask
+) -> list[ImportTask]:
     # Create a new task for tagging the current items
-    # and duplicates together
+    # and duplicates together. It also has the paths of the duplicates, so a
+    # sentinel records that the original paths are done.
+    sentinel = _split_sentinel(task)
     duplicate_items = task.duplicate_items(session.lib)
 
     # Duplicates would be reimported so make them look "fresh"
@@ -500,9 +506,11 @@ def _merge_duplicates(session: ImportSession, task: ImportTask) -> ImportTask:
     # Record merged paths in the session so they are not reimported
     session.mark_merged(duplicate_paths)
 
-    return ImportTask(
+    merged_task = ImportTask(
         None, task.paths + duplicate_paths, task.items + duplicate_items
     )
+    merged_task.prune_root = task.toppath or task.prune_root
+    return [merged_task, sentinel]
 
 
 def _extend_pipeline(

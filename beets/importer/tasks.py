@@ -275,6 +275,8 @@ class ImportTask(BaseImportTask):
     duplicate_action: DuplicateAction | None = None
     # Whether `remove_duplicates` only removes the library entries.
     keep_old_files = False
+    # Where to stop pruning source directories if there is no `toppath`.
+    prune_root: util.PathBytes | None = None
 
     # Set by `apply_upgrade` when `duplicate_action` is UPGRADE; consumed
     # by `remove_duplicates` to know which old items to remove and which
@@ -979,21 +981,20 @@ class ImportTask(BaseImportTask):
 
     def prune(self, filename: util.PathLike) -> None:
         """Prune any empty directories above the given file. If this
-        task has no `toppath` or the file path provided is not within
-        the `toppath`, then this function has no effect. Similarly, if
+        task has no `toppath` (or `prune_root`) or the file path provided is
+        not within it, then this function has no effect. Similarly, if
         the file still exists, no pruning is performed, so it's safe to
         call when the file in question may not have been removed.
         """
-        if self.toppath and not os.path.exists(util.syspath(filename)):
+        root = self.toppath or self.prune_root
+        if root and not os.path.exists(util.syspath(filename)):
             directory = os.path.dirname(os.fsdecode(filename))
             lib = next((i._db for i in self.items if i._db), None)
             if lib:
-                lib.prune_dirs(directory, self.toppath)
+                lib.prune_dirs(directory, root)
             else:
                 util.prune_dirs(
-                    directory,
-                    self.toppath,
-                    clutter=config["clutter"].as_str_seq(),
+                    directory, root, clutter=config["clutter"].as_str_seq()
                 )
 
 

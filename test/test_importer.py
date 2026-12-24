@@ -1559,6 +1559,40 @@ class TestImportDuplicateAlbum(PluginMixin, ImportHelper):
         assert len(self.lib.albums()) == 1
         assert len(self.lib.items()) == 2
 
+    def test_merge_prunes_source_directory(self):
+        """A source directory with only clutter left does not stay behind."""
+        self.config["clutter"] = ["*.txt"]
+        self.config["import"]["autotag"] = False
+        self.config["import"]["copy"] = False
+        self.config["import"]["move"] = True
+        self.config["import"]["duplicate_action"] = "merge"
+        self._prepare_duplicate_import_file(self.lib.albums().get())
+        source = self.import_path / "album"
+        (source / "notes.txt").touch()
+
+        self.importer.run()
+
+        assert len(self.lib.items()) == 2
+        assert not source.exists()
+        assert self.import_path.exists()
+
+    def test_incremental_merge_is_not_repeated(self):
+        self.config["import"]["autotag"] = False
+        self.config["import"]["incremental"] = True
+        self.config["import"]["duplicate_action"] = "merge"
+        self._prepare_duplicate_import_file(self.lib.albums().get())
+
+        for _ in range(2):
+            self.setup_importer(
+                import_dir=self.import_path,
+                autotag=False,
+                incremental=True,
+                duplicate_action="merge",
+            ).run()
+
+        assert len(self.lib.albums()) == 1
+        assert len(self.lib.items()) == 2
+
     def test_merge_keeps_album_data_if_new_track_comes_first(self):
         """The merged album keeps its art, whichever track sorts first."""
         album = self.lib.albums().get()
