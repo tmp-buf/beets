@@ -5,12 +5,16 @@ import pytest
 from beets import metadata_plugins
 from beets.autotag import (
     AlbumInfo,
+    Distance,
+    Recommendation,
     Source,
     TrackInfo,
+    TrackMatch,
     assign_items,
     tag_album,
     tag_item,
 )
+from beets.autotag.match import _recommendation
 from beets.library import Item
 
 
@@ -230,3 +234,18 @@ class TestTagMultipleDataSources:
         proposal = tag_item(source)
 
         self.check_proposal(proposal)
+
+
+@pytest.mark.parametrize(
+    "penalty, expected",
+    [(0.0, Recommendation.strong), (0.01, Recommendation.medium)],
+)
+def test_zero_strong_threshold_accepts_only_perfect_match(
+    config, penalty, expected
+):
+    config["match"]["strong_rec_thresh"] = 0
+    dist = Distance()
+    dist.add("track_title", penalty)
+    match = TrackMatch(dist, TrackInfo(title="title"), Item(title="title"))
+
+    assert _recommendation([match]) == expected
