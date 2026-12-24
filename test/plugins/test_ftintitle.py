@@ -393,6 +393,46 @@ class TestFtInTitlePluginFunctional(PluginTestHelper):
         assert track_info.item_data["artist"] == "Alice"
         assert track_info.item_data["title"] == "Song feat. Bob"
 
+    @pytest.mark.parametrize(
+        "artist, title, expected_artist, expected_title",
+        [
+            ("Alice (feat. Bob) & Carol", "Song", "Alice & Carol", "Song feat. Bob"),
+            ("Alice (with Bob", "Song", "Alice (with Bob", "Song"),
+            ("Alice feat. Bob", "Come With Me", "Alice", "Come With Me feat. Bob"),
+            ("Alice feat. Bob & Carol", "Song (with Bob and Carol)", "Alice", "Song (with Bob and Carol)"),
+        ],
+    )  # fmt: skip
+    def test_no_credit_lost_or_mangled(
+        self, artist, title, expected_artist, expected_title
+    ):
+        item = self.add_item(artist=artist, title=title, albumartist="Alice")
+
+        with self.configure_plugin({"custom_words": ["with"]}):
+            # The second run must not strip what the first one kept.
+            for _ in range(2):
+                self.run_command("ftintitle")
+                item.load()
+                assert item.artist == expected_artist
+                assert item.title == expected_title
+
+    @pytest.mark.parametrize(
+        "artist, artist_sort, expected",
+        [
+            ("The Weeknd feat. X", "Weeknd, The", "Weeknd, The"),
+            ("The Weeknd feat. X", "Weeknd, The feat. X", "Weeknd, The"),
+            ("The Weeknd & X", "Weeknd, The & X", "Weeknd, The"),
+            ("Alice & Bob feat. X", "Alice & Bob", "Alice & Bob"),
+        ],
+    )
+    def test_artist_sort_keeps_main_artist(self, artist, artist_sort, expected):
+        info = TrackInfo(artist=artist, artist_sort=artist_sort, title="Song")
+        album = AlbumInfo(artist="The Weeknd", album="Album", tracks=[info])
+
+        with self.configure_plugin({}):
+            plugins.send("albuminfo_received", info=album)
+
+        assert info.artist_sort == expected
+
 
 @pytest.mark.parametrize(
     "artist,albumartist,expected",
@@ -409,6 +449,8 @@ class TestFtInTitlePluginFunctional(PluginTestHelper):
         ("Alice & Bob", "Bob", "Alice"),
         ("Alice ft. Bob", "Bob", "Alice"),
         ("Alice ft. Carol", "Bob", "Carol"),
+        ("Alice (ft. Bob) & Carol", "Alice", "Bob"),
+        ("Alice (ft. Bob) & Carol", "Carol", "Bob"),
     ],
 )
 def test_find_feat_part(
@@ -439,6 +481,12 @@ def test_find_feat_part(
         ("Alice and Bob feat Charlie", ("Alice and Bob", "Charlie")),
         ("Alice (ft. Bob)", ("Alice", "Bob")),
         ("Alice [& Bob]", ("Alice", "Bob")),
+        ("Alice (ft. Bob) & Carol", ("Alice & Carol", "Bob")),
+        ("Alice(ft. Bob)", ("Alice", "Bob")),
+        ("Alice (ft. Bob (UK))", ("Alice", "Bob (UK)")),
+        ("Alice (Live ft. Bob)", ("Alice (Live)", "Bob")),
+        ("Alice (with Bob, Carol)", ("Alice", "Bob, Carol")),
+        ("Alice (with Bob, Carol", ("Alice (with Bob, Carol", None)),
     ],
 )
 def test_split_on_feat(given: str, expected: tuple[str, str | None]) -> None:
