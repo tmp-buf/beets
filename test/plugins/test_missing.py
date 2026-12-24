@@ -259,3 +259,25 @@ class TestMissingTracks(MissingTestHelper):
 
         with self.configure_plugin({}):
             assert expected in self.run_with_output(*command)
+
+    @patch("beets.metadata_plugins.album_for_id")
+    def test_other_source_with_kept_mbids(self, album_for_id):
+        mbid = "28e32c71-1450-463e-92bf-e0a46446fc11"
+        album = self.lib.add_album(
+            [Item(track=1, disc=1, mb_albumid=mbid, mb_trackid=mbid)]
+        )
+        album.update({"data_source": "Discogs", "discogs_albumid": "123"})
+        album.store()
+        album_for_id.return_value = AlbumInfo(
+            [
+                TrackInfo(track_id=f"123-{i}", title=f"t{i}", index=i, medium=1)
+                for i in (1, 2)
+            ],
+            album_id="123",
+        )
+
+        with self.configure_plugin({}):
+            output = self.run_with_output("missing", "-f", "$title")
+
+        assert output == "t2\n"
+        album_for_id.assert_called_once_with("123", "Discogs")

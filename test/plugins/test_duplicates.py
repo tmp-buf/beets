@@ -74,3 +74,18 @@ class TestDuplicatesPlugin(PluginMixin, TestHelper, IOMixin):
 
         with pytest.raises(UserError, match="no such field 'unknown_field'"):
             self.run_cmd()
+
+    def test_merge_albums_keeps_ids_missing_from_files(self):
+        albums = []
+        for n in (1, 2):
+            (item,) = self.add_item_fixtures()
+            item.update(
+                {"album": "a", "mb_albumid": "123", "mb_trackid": f"123-{n}"}
+            )
+            item.write()
+            albums.append(self.lib.add_album([item]))
+
+        self.run_command("duplicates", "--album", "--merge")
+
+        ids = {i.mb_trackid for i in albums[0].items()}
+        assert ids == {"123-1", "123-2"}

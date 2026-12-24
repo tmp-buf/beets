@@ -20,7 +20,7 @@ from beets.autotag import AlbumMatch, Source, tag_album, tag_item
 from beets.dbcore.query import PathQuery
 from beets.util import extension
 from beets.util.extension import remux_mpeglayer3_wav
-from beets.util.id_extractors import foreign_ids_missing_from
+from beets.util.id_extractors import foreign_ids_missing_from, kept_mbids
 
 from .actions import Action, DuplicateAction
 from .state import ImportState
@@ -368,7 +368,11 @@ class ImportTask(BaseImportTask):
             # ``duplicate_keys`` refer to.
             # Copy since ``item_data`` is cached and callers mutate the
             # result.
-            return self.match.info.item_data.copy()
+            data = self.match.info.item_data.copy()
+            if not self.match.config_from_scratch:
+                # These IDs are not replaced when the match is applied.
+                data.update(kept_mbids(data, self.imported_items()))
+            return data
         assert False
 
     def imported_items(self) -> list[library.Item]:

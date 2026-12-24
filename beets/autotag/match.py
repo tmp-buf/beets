@@ -10,7 +10,11 @@ from functools import cached_property
 from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple, TypeVar
 
 from beets import config, logging, metadata_plugins, plugins
-from beets.util.id_extractors import without_mbid_replacements
+from beets.util.id_extractors import (
+    ALBUM_MBID_FIELD_GROUPS,
+    TRACK_MBID_FIELD_GROUPS,
+    kept_mbids,
+)
 
 from .distance import (
     VA_ARTISTS,
@@ -365,15 +369,21 @@ class AlbumMatch(Match):
         items existing metadata are cleared before applying new metadata.
         Otherwise, the configured ``from_scratch`` setting is used.
         """
-        for item, data in self.merged_pairs:
-            if self.from_scratch(from_scratch):
+        if self.from_scratch(from_scratch):
+            for item in self.items:
                 item.clear()
 
-            item.update(without_mbid_replacements(data, item))
+        album_mbids = kept_mbids(
+            self.info.item_data, self.items, ALBUM_MBID_FIELD_GROUPS
+        )
+        for item, data in self.merged_pairs:
+            mbids = kept_mbids(data, [item], TRACK_MBID_FIELD_GROUPS)
+            item.update({**data, **album_mbids, **mbids})
 
     def apply_album_metadata(self, album: Album) -> None:
         """Apply album-level metadata to the Album object."""
-        album.update(without_mbid_replacements(self.info.item_data, album))
+        data = self.info.item_data
+        album.update({**data, **kept_mbids(data, [album])})
 
 
 @dataclass
@@ -411,9 +421,8 @@ class TrackMatch(Match):
         if self.from_scratch(from_scratch):
             self.item.clear()
 
-        self.item.update(
-            without_mbid_replacements(self.info.item_data, self.item)
-        )
+        data = self.info.item_data
+        self.item.update({**data, **kept_mbids(data, [self.item])})
 
 
 # A structure for holding a set of possible matches to choose between. This

@@ -9,6 +9,8 @@ from beets import library, metadata_plugins, ui
 from beets.autotag import AlbumMatch, Distance, TrackMatch
 from beets.plugins import BeetsPlugin, apply_item_changes
 
+from ._utils.source_ids import album_source_id, is_same_track, track_source_id
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
@@ -90,9 +92,11 @@ class MBSyncPlugin(BeetsPlugin):
                 )
                 continue
 
+            data_source = item.get("data_source", "MusicBrainz")
+            track_id = track_source_id(item, data_source)
             if not (
                 track_info := metadata_plugins.track_for_id(
-                    track_id, item.get("data_source", "MusicBrainz")
+                    track_id, data_source
                 )
             ):
                 self._log.info(
@@ -128,6 +132,7 @@ class MBSyncPlugin(BeetsPlugin):
             data_source = album.get("data_source") or album.items()[0].get(
                 "data_source", "MusicBrainz"
             )
+            album_id = album_source_id(album, data_source)
             if not (
                 album_info := metadata_plugins.album_for_id(
                     album_id, data_source
@@ -161,7 +166,9 @@ class MBSyncPlugin(BeetsPlugin):
                         (item, releasetrack_index[item.mb_releasetrackid])
                     )
                 else:
-                    candidates = track_index[item.mb_trackid]
+                    candidates = track_index[item.mb_trackid] or [
+                        t for t in album_info.tracks if is_same_track(item, t)
+                    ]
                     if len(candidates) == 1:
                         item_info_pairs.append((item, candidates[0]))
                     else:
