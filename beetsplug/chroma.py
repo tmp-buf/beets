@@ -275,13 +275,19 @@ class AcoustidPlugin(MetadataSourcePlugin):
     ) -> None:
         return fingerprint_task(self._log, task, session)
 
-    def track_distance(self, item: Item, info: TrackInfo) -> Distance:
-        dist = Distance()
-        if item.path not in _matches or not info.track_id:
+    def track_penalties(self, item: Item, info: TrackInfo) -> Distance | None:
+        """Penalize tracks which are not among the item's Acoustid matches."""
+        if not info.track_id or not (match := _matches.get(item.path)):
             # Match failed or no track ID.
-            return dist
+            return None
 
-        recording_ids, _ = _matches[item.path]
+        # Acoustid only knows MusicBrainz recordings, so it says nothing about
+        # the IDs of other sources.
+        if not (info.data_source or "MusicBrainz").startswith("MusicBrainz"):
+            return None
+
+        recording_ids, _ = match
+        dist = Distance()
         dist.add_expr("track_id", info.track_id not in recording_ids)
         return dist
 

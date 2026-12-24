@@ -3,7 +3,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from beets import metadata_plugins
-from beets.autotag import AlbumInfo, TrackInfo
+from beets.autotag import AlbumInfo, TrackInfo, assign_items, track_distance
 from beets.library import Item
 from beets.test.helper import ImportHelper, IOMixin, PluginMixin
 
@@ -305,3 +305,55 @@ class TestChromaCandidates(PluginMixin):
 
         assert result == [fake_track]
         mb_plugin.track_for_id.assert_called_with("rec-id-1")
+
+
+class TestChromaDistance(PluginMixin):
+    """Acoustid evidence affects candidate distance (#7230)."""
+
+    preload_plugin = False
+
+    @pytest.fixture(autouse=True)
+    def _setup_chroma(self, monkeypatch):
+        monkeypatch.setattr(chroma, "_matches", {})
+        self.load_plugins("chroma")
+        yield
+        self.unload_plugins()
+
+    @pytest.mark.parametrize(
+        "track_id, data_source, expected_penalties",
+        [
+            ("rec-id-1", "MusicBrainz", [0.0]),
+            ("other-id", "MusicBrainz", [1.0]),
+            ("other-id", None, [1.0]),
+            ("spotify-id", "Spotify", None),
+            (None, "MusicBrainz", None),
+        ],
+    )
+    def test_track_distance(self, track_id, data_source, expected_penalties):
+        item = _seed_acoustid_match()
+        item.title = "Title"
+        info = TrackInfo(
+            title="Title", track_id=track_id, data_source=data_source
+        )
+
+        dist = track_distance(item, info)
+
+        assert dist._penalties.get("track_id") == expected_penalties
+
+    @pytest.mark.parametrize(
+        "track_ids", [["rec-1", "rec-2"], ["rec-2", "rec-1"]]
+    )
+    def test_assignment_uses_fingerprints(self, track_ids):
+        """Fingerprints pair up tracks whose tags are indistinguishable."""
+        paths = {b"/1": "rec-1", b"/2": "rec-2"}
+        items = [Item(path=p, title="Untitled") for p in paths]
+        for path, recording_id in paths.items():
+            chroma._matches[path] = ([recording_id], [])
+        tracks = [
+            TrackInfo(title="Untitled", track_id=i, index=n)
+            for n, i in enumerate(track_ids, 1)
+        ]
+
+        pairs, _, _ = assign_items(items, tracks)
+
+        assert {i.path: t.track_id for i, t in pairs} == paths

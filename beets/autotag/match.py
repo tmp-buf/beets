@@ -89,6 +89,7 @@ def assign_items(
     grace = get_track_length_grace()
     length_max = get_track_length_max()
     multi_source = len(metadata_plugins.find_metadata_source_plugins()) > 1
+    penalty_hooks = plugins.track_penalty_hooks()
 
     item_data = []
     for i in items:
@@ -138,7 +139,7 @@ def assign_items(
         )
 
     costs = []
-    for (
+    for item, (
         i_len,
         i_title,
         i_title_nofeat,
@@ -151,9 +152,9 @@ def assign_items(
         i_isrcs,
         i_disc,
         i_ds,
-    ) in item_data:
+    ) in zip(items, item_data):
         row = []
-        for (
+        for track, (
             t_len,
             t_title,
             t_title_nofeat,
@@ -168,7 +169,7 @@ def assign_items(
             t_medium,
             t_ds,
             t_ds_pen,
-        ) in track_data:
+        ) in zip(tracks, track_data):
             p_it = (
                 i_title_nofeat
                 if (i_guest and t_artist_norm and i_guest in t_artist_norm)
@@ -225,6 +226,11 @@ def assign_items(
             if i_ds != t_ds and (i_ds or multi_source):
                 raw += t_ds_pen * w_data_source
                 max_d += w_data_source
+
+            for penalties in penalty_hooks:
+                if (plugin_dist := penalties(item, track)) is not None:
+                    raw += plugin_dist.raw_distance
+                    max_d += plugin_dist.max_distance
 
             row.append(raw / max_d if max_d else 0.0)
         costs.append(row)
