@@ -255,3 +255,20 @@ class UpdateTest(IOMixin, BeetsTestCase):
         self._update("--exclude-field=lyrics")
         item = self.lib.items().get()
         assert item.lyrics != "new lyrics"
+
+    def test_per_track_values_are_kept(self):
+        """Reproduce https://github.com/beetbox/beets/issues/5844."""
+        for item, genre in ((self.i, "Techno"), (self.i2, "Ambient")):
+            mf = MediaFile(item.filepath)
+            mf.genres = [genre]
+            mf.save()
+            item.mtime = 0
+            item.store()
+
+        self._update("-m")
+
+        genres = {i.id: i.genres for i in self.lib.items()}
+        assert genres == {self.i.id: ["Techno"], self.i2.id: ["Ambient"]}
+        first_item = self.album.items().get()
+        self.album.load()
+        assert self.album.genres == first_item.genres
