@@ -173,24 +173,6 @@ def _resolve_parent(path: util.PathBytes) -> util.PathBytes:
     return os.path.join(os.path.realpath(dirname), basename)
 
 
-def _path_spellings(
-    lib: library.Library, path: util.PathBytes
-) -> list[util.PathBytes]:
-    """Return the paths under which `lib` may have stored the file at `path`,
-    which can be reached through a symlinked directory.
-    """
-    spellings = [path]
-    resolved = _resolve_parent(path)
-    directory = os.fsencode(lib.directory)
-    real_directory = os.path.join(os.path.realpath(directory), b"")
-    if resolved.startswith(real_directory):
-        spellings.append(
-            os.path.join(directory, resolved[len(real_directory) :])
-        )
-    spellings.append(resolved)
-    return util.unique_list(spellings)
-
-
 class BaseImportTask:
     """An abstract base class for importer tasks.
 
@@ -737,6 +719,7 @@ class ImportTask(BaseImportTask):
         # in the next step (finalization).
         self.old_paths: list[util.PathBytes] = [item.path for item in items]
         moved_item_dir: util.PathBytes | None = None
+        vacated_dirs: list[util.PathBytes] = []
         art_operation: util.MoveOperation | None = operation
         for item in items:
             if operation is not None:
@@ -749,7 +732,7 @@ class ImportTask(BaseImportTask):
                     and self.replaced_items[item]
                     and session.lib.contains(item.filepath)
                 ):
-                    item.move(with_album=False, store=False)
+                    item.move(with_album=False, store=False, prune=False)
                     art_operation = util.MoveOperation.MOVE
                     # We moved the item, so remove the
                     # now-nonexistent file from old_paths.
@@ -757,9 +740,14 @@ class ImportTask(BaseImportTask):
                 else:
                     # A normal import. Just copy files and keep track of
                     # old paths.
-                    item.move(operation, with_album=False, store=False)
-                if moved_item_dir is None and item.path != old_path:
-                    moved_item_dir = os.path.dirname(item.path)
+                    item.move(
+                        operation, with_album=False, store=False, prune=False
+                    )
+                if item.path != old_path:
+                    if moved_item_dir is None:
+                        moved_item_dir = os.path.dirname(item.path)
+                    if not os.path.exists(util.syspath(old_path)):
+                        vacated_dirs.append(os.path.dirname(old_path))
 
             if write and (self.apply or self.choice_flag == Action.RETAG):
                 item.try_write()
@@ -775,6 +763,11 @@ class ImportTask(BaseImportTask):
             ):
                 self.album.move_art(art_operation, item_dir=moved_item_dir)
                 self.album.store(inherit=False)
+
+        # Wait until the new paths are stored, so that files which moved within
+        # a directory are recognized as belonging to the library.
+        for directory in util.unique_list(vacated_dirs):
+            session.lib.prune_dirs(directory)
 
         plugins.send("import_task_files", session=session, task=self)
 
@@ -810,7 +803,7 @@ class ImportTask(BaseImportTask):
         for item in self.imported_items():
             dup_items = [
                 dup_item
-                for path in _path_spellings(lib, item.path)
+                for path in lib.path_spellings(item.path)
                 for dup_item in lib.items(query=PathQuery("path", path))
             ]
             if dup_items and item.path not in {i.path for i in dup_items}:

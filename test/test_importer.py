@@ -2502,6 +2502,22 @@ class ReimportTest(AutotagImportTestCase):
         assert len(self.lib.items()) == 1
         assert self._item().filepath.exists()
 
+    def test_reimport_renames_survive_wildcard_clutter(self):
+        """Renamed files are not clutter, although they are stored later."""
+        self.config["clutter"] = ["*"]
+        self.lib.path_formats = [("default", "all/$title")]
+        self.add_album_fixture(track_count=2)
+        for item in self.lib.items():
+            item.title = f"renamed {item.id}"
+            item.write()
+        self.setup_importer(import_dir=self.lib_path, autotag=False, copy=True)
+        self.importer.run()
+
+        items = list(self.lib.items())
+        assert len(items) == 3
+        assert all(i.filepath.stem == i.title for i in items)
+        assert all(i.filepath.exists() for i in items)
+
     def test_reimported_album_gets_new_metadata(self):
         self._setup_session()
         assert self._album().album == "\xe4lbum"

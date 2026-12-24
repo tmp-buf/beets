@@ -1826,6 +1826,19 @@ class TestItemPruneDirsClutter(TestHelper):
         kept.move(with_album=False)
         assert album.art_filepath.exists()
 
+    @pytest.mark.skipif(not _common.HAVE_SYMLINK, reason="need symlinks")
+    def test_prune_through_symlink_keeps_library_files(self, config):
+        """Library files are recognized under another spelling of the path."""
+        config["clutter"] = ["*"]
+        item = self.add_item_fixture()
+        link = self.temp_path / "link"
+        link.symlink_to(self.lib_path, target_is_directory=True)
+
+        directory = item.filepath.parent.relative_to(self.lib_path)
+        self.lib.prune_dirs(link / directory, link)
+
+        assert item.filepath.exists()
+
 
 class TestParseQuery:
     def test_parse_invalid_query_string(self):

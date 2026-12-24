@@ -5,6 +5,7 @@ import re
 from collections.abc import Sequence
 from contextlib import contextmanager
 from functools import cached_property
+from itertools import product
 from pathlib import Path
 from typing import TYPE_CHECKING, TypeVar
 
@@ -16,7 +17,7 @@ from beets.dbcore.pathutils import expand_path_from_db
 from beets.dbcore.query import PathQuery, Query
 from beets.dbcore.sort import NullSort
 from beets.exceptions import UserError
-from beets.util import normpath, prune_dirs, syspath
+from beets.util import normpath, prune_dirs, syspath, unique_list
 from beets.util.pathformats import get_path_formats
 
 from . import migrations
@@ -121,6 +122,22 @@ class Library(dbcore.Database):
         path = obj if isinstance(obj, Path) else obj.filepath
         return path.is_relative_to(self.directory)
 
+    def path_spellings(self, path: bytes) -> list[bytes]:
+        """Return the paths under which the library may have stored the entry
+        at `path`, which can be reached through a symlinked directory.
+        """
+        dirname, basename = os.path.split(path)
+        resolved = os.path.join(os.path.realpath(dirname), basename)
+        spellings = [path]
+        directory = os.fsencode(self.directory)
+        real_directory = os.path.join(os.path.realpath(directory), b"")
+        if resolved.startswith(real_directory):
+            spellings.append(
+                os.path.join(directory, resolved[len(real_directory) :])
+            )
+        spellings.append(resolved)
+        return unique_list(spellings)
+
     def _has_files_in(self, directory: Path) -> bool:
         """Return whether `directory` holds existing files of the library.
 
@@ -128,10 +145,11 @@ class Library(dbcore.Database):
         their new paths are stored.
         """
         with self.music_dir_context(), self.transaction() as tx:
-            for table, field in (("items", "path"), ("albums", "artpath")):
-                clause, params = PathQuery(
-                    field, os.fsencode(directory)
-                ).col_clause()
+            for path, (table, field) in product(
+                self.path_spellings(os.fsencode(directory)),
+                (("items", "path"), ("albums", "artpath")),
+            ):
+                clause, params = PathQuery(field, path).col_clause()
                 rows = tx.query(
                     f"SELECT {field} FROM {table} WHERE {clause}", params
                 )
