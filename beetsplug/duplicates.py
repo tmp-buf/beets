@@ -17,6 +17,7 @@ from beets.util import (
     displayable_path,
     subprocess,
 )
+from beets.util.id_extractors import foreign_ids_missing_from
 
 if TYPE_CHECKING:
     import optparse
@@ -392,6 +393,8 @@ class DuplicatesPlugin(BeetsPlugin):
             for i in o.items():
                 if i.mb_trackid not in ids:
                     missing = Item.from_path(i.path)
+                    # The file does not hold all IDs.
+                    missing.update(foreign_ids_missing_from(missing, i))
                     missing.album_id = objs[0].id
                     missing.add(i._db)
                     self._log.debug(

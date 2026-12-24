@@ -14,6 +14,7 @@ from beets.plugins import BeetsPlugin
 from beets.ui import Subcommand, print_
 
 from ._utils.musicbrainz import MusicBrainzAPIMixin
+from ._utils.source_ids import album_source_id, is_same_track
 
 if TYPE_CHECKING:
     import optparse
@@ -266,11 +267,14 @@ class MissingPlugin(MusicBrainzAPIMixin, BeetsPlugin):
             "data_source", "MusicBrainz"
         )
         if album_info := metadata_plugins.album_for_id(
-            album.mb_albumid, data_source
+            album_source_id(album, data_source), data_source
         ):
-            item_mbids = {x.mb_trackid for x in album.items()}
+            items = list(album.items())
+            item_mbids = {x.mb_trackid for x in items}
             for track_info in album_info.tracks:
-                if track_info.track_id not in item_mbids:
+                if track_info.track_id not in item_mbids and not any(
+                    is_same_track(item, track_info) for item in items
+                ):
                     self._log.debug(
                         "track {.track_id} in album {.album_id}",
                         track_info,

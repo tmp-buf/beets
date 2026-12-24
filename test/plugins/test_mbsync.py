@@ -122,3 +122,45 @@ class TestMbsyncCli(PluginTestHelper):
 
         album_item.load()
         assert album_item.lyrics == test_lyrics
+
+    def test_sync_other_source_with_kept_mbids(self):
+        """Look up the source's own IDs when the items still have MBIDs."""
+        mbid = "28e32c71-1450-463e-92bf-e0a46446fc11"
+        items = [
+            Item(track=i, mb_albumid=mbid, mb_trackid=f"{mbid[:-1]}{i}")
+            for i in (1, 2)
+        ]
+        album = self.lib.add_album(items)
+        album.update({"data_source": "Discogs", "discogs_albumid": "123"})
+        album.store()
+        singleton = Item(
+            mb_trackid=mbid, data_source="Deezer", deezer_track_id=456
+        )
+        self.lib.add(singleton)
+        info = AlbumInfo(
+            [
+                TrackInfo(track_id=f"123-{i}", title=f"new {i}", index=i)
+                for i in (1, 2)
+            ],
+            album_id="123",
+        )
+        track_info = TrackInfo(track_id="456", title="new title")
+
+        with (
+            patch(
+                "beets.metadata_plugins.album_for_id",
+                side_effect=lambda *args: {("123", "Discogs"): info}.get(args),
+            ),
+            patch(
+                "beets.metadata_plugins.track_for_id",
+                side_effect=lambda *args: {("456", "Deezer"): track_info}.get(
+                    args
+                ),
+            ),
+        ):
+            self.run_command("mbsync")
+
+        assert [i.title for i in album.items()] == ["new 1", "new 2"]
+        assert {i.mb_albumid for i in album.items()} == {mbid}
+        singleton.load()
+        assert singleton.title == "new title"

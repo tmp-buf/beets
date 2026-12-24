@@ -1702,6 +1702,19 @@ class TestImportDuplicateAlbum(PluginMixin, ImportHelper):
         assert len(self.lib.albums()) == 2
         assert len(self.lib.items()) == 2
 
+    def test_kept_mbid_in_duplicate_keys(self):
+        """A copy is found by the MBID that a foreign match leaves alone."""
+        mbid = "28e32c71-1450-463e-92bf-e0a46446fc11"
+        item = Item(path="/copy.mp3", mb_albumid=mbid)
+        self.lib.add_album([Item(albumartist="a", album="b", mb_albumid=mbid)])
+        self.config["import"]["duplicate_keys"]["album"] = "album mb_albumid"
+        track = TrackInfo(track_id="123-1")
+        info = AlbumInfo([track], album="b", artist="a", album_id="123")
+        task = importer.ImportTask(None, None, [item])
+        task.set_choice(AlbumMatch(Distance(), info, {item: track}))
+
+        assert len(task.find_duplicates(self.lib)) == 1
+
     def add_album_fixture(self, **kwargs):
         # TODO move this into upstream
         album = super().add_album_fixture()
@@ -2748,6 +2761,21 @@ class ReimportTest(AutotagImportTestCase):
         self._reimport_through_symlink(move=True)
         assert len(self.lib.albums()) == 1
         assert self._album().foo == "bar"
+
+    @pytest.mark.skipif(not _common.HAVE_SYMLINK, reason="need symlinks")
+    def test_asis_reimport_through_symlink_preserves_foreign_ids(self):
+        item = self._item()
+        item.mb_trackid = "12345"
+        item.write()
+        item.store()
+        link = self.temp_path / "link"
+        link.symlink_to(self.lib_path, target_is_directory=True)
+        self.setup_importer(import_dir=link)
+        self.importer.add_choice(importer.Action.ASIS)
+
+        self.importer.run()
+
+        assert self._item().mb_trackid == "12345"
 
     @pytest.mark.skipif(not _common.HAVE_SYMLINK, reason="need symlinks")
     def test_reimport_singleton_through_symlink(self):

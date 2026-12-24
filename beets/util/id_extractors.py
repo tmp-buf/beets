@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from typing import TYPE_CHECKING, Any, TypeAlias
 
 from beets import logging
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Iterable, Mapping, Sequence
 
     from beets.library.models import LibModel
 
@@ -49,15 +50,18 @@ MBID_PATTERN = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
 # Library fields stored in MusicBrainz file tags. Metadata sources other than
 # MusicBrainz keep their own IDs in the same fields, but only in the database.
 # A single value and its list are backed by the same tag, so they go together.
-MBID_FIELD_GROUPS = (
+ALBUM_MBID_FIELD_GROUPS = (
     ("mb_albumid",),
-    ("mb_trackid",),
-    ("mb_releasetrackid",),
     ("mb_releasegroupid",),
-    ("mb_workid",),
-    ("mb_artistid", "mb_artistids"),
     ("mb_albumartistid", "mb_albumartistids"),
 )
+TRACK_MBID_FIELD_GROUPS = (
+    ("mb_trackid",),
+    ("mb_releasetrackid",),
+    ("mb_workid",),
+    ("mb_artistid", "mb_artistids"),
+)
+MBID_FIELD_GROUPS = (*ALBUM_MBID_FIELD_GROUPS, *TRACK_MBID_FIELD_GROUPS)
 
 
 def _group_ids(data: Fields, group: Iterable[str]) -> list[str]:
@@ -78,18 +82,31 @@ def _is_foreign(ids: list[str]) -> bool:
     return any(not MBID_PATTERN.search(i) for i in ids)
 
 
-def without_mbid_replacements(
-    new: Mapping[str, Any], current: Fields
+def kept_mbids(
+    new: Mapping[str, Any],
+    current: Sequence[Fields],
+    groups: Iterable[tuple[str, ...]] = MBID_FIELD_GROUPS,
 ) -> dict[str, Any]:
-    """Return ``new`` without foreign IDs that would replace current MBIDs."""
-    data = dict(new)
-    for group in MBID_FIELD_GROUPS:
-        if _is_foreign(_group_ids(new, group)) and any(
-            map(MBID_PATTERN.search, _group_ids(current, group))
-        ):
-            for field in group:
-                data.pop(field, None)
-    return data
+    """Return the current MBIDs that foreign IDs in ``new`` must not replace.
+
+    ``current`` holds the entries that will all receive ``new``. They keep an
+    MBID that most of them agree on, so that they end up with the same one.
+    """
+    kept: dict[str, Any] = {}
+    for group in groups:
+        if not _is_foreign(_group_ids(new, group)):
+            continue
+        entry_by_ids: dict[tuple[str, ...], Fields] = {}
+        counts: Counter[tuple[str, ...]] = Counter()
+        for entry in current:
+            ids = tuple(_group_ids(entry, group))
+            if any(map(MBID_PATTERN.search, ids)):
+                entry_by_ids.setdefault(ids, entry)
+                counts[ids] += 1
+        for ids, count in counts.most_common(1):
+            if count * 2 > len(current):
+                kept.update({f: entry_by_ids[ids].get(f) for f in group})
+    return kept
 
 
 def foreign_ids_missing_from(new: Fields, current: Fields) -> dict[str, Any]:

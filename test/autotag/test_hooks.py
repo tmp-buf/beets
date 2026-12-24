@@ -27,6 +27,9 @@ str_field_deprecation = pytest.warns(
 
 _p = pytest.param
 
+MBID = "28e32c71-1450-463e-92bf-e0a46446fc11"
+OTHER_MBID = "7edb51cb-77d6-4416-a23c-3a8c2994a2c7"
+
 
 @pytest.mark.parametrize(
     "str_value, list_value, expected_warning, expected_list_value",
@@ -334,13 +337,32 @@ class TestFromScratch:
         assert item.comments == ""
 
 
+@pytest.mark.parametrize(
+    "mbid_by_item, expected",
+    [
+        ([MBID, MBID, ""], MBID),
+        ([MBID, "", ""], "12345"),
+        ([MBID, OTHER_MBID], "12345"),
+        ([MBID, OTHER_MBID, OTHER_MBID], OTHER_MBID),
+    ],
+)
+def test_foreign_match_leaves_one_album_id(mbid_by_item, expected):
+    items = [Item(mb_albumid=i, mb_albumartistid=i) for i in mbid_by_item]
+    tracks = [TrackInfo(track_id=f"12345-{i}") for i in range(len(items))]
+    info = AlbumInfo(tracks, album_id="12345", artist_id="12345")
+
+    AlbumMatch(Distance(), info, dict(zip(items, tracks))).apply_metadata()
+
+    assert {i.mb_albumid for i in items} == {expected}
+    assert {i.mb_albumartistid for i in items} == {expected}
+
+
 def test_foreign_ids_do_not_replace_mbids():
-    mbid = "28e32c71-1450-463e-92bf-e0a46446fc11"
-    other_mbid = "7edb51cb-77d6-4416-a23c-3a8c2994a2c7"
+    mbid, other_mbid = MBID, OTHER_MBID
     tagged = Item(
         mb_albumid=mbid, mb_trackid=mbid, mb_artistid=mbid, mb_artistids=[mbid]
     )
-    untagged = Item()
+    untagged = Item(mb_albumid=mbid)
 
     def apply(id_):
         tracks = [TrackInfo(track_id=id_, artist_id=id_) for _ in range(2)]
@@ -359,7 +381,7 @@ def test_foreign_ids_do_not_replace_mbids():
     assert tagged.mb_trackid == mbid
     assert tagged.mb_artistid == mbid
     assert tagged.mb_artistids == [mbid]
-    assert untagged.mb_albumid == "12345"
+    assert untagged.mb_albumid == mbid
     assert untagged.mb_trackid == "12345"
     assert untagged.mb_artistids == ["12345"]
 
