@@ -1,7 +1,13 @@
 """Tests for the fromfilename plugin."""
 
-import pytest
+import os
 
+import pytest
+from mediafile import MediaFile
+
+from beets.importer import Action
+from beets.library import Item as LibItem
+from beets.test.helper import AutotagImportHelper, AutotagStub, PluginMixin
 from beetsplug import fromfilename
 
 
@@ -39,6 +45,14 @@ class Task:
                 "The Artist",
                 "Song Two",
             ),
+        ),
+        (
+            ("/tmp/01 The Artist - Song One.m4a", 1, "The Artist", "Song One"),
+            ("/tmp/2. The Artist - Song Two.m4a", 2, "The Artist", "Song Two"),
+        ),
+        (
+            ("/tmp/50 Cent - Song One.m4a", 50, "50 Cent", "Song One"),
+            ("/tmp/50 Cent - Song Two.m4a", 50, "50 Cent", "Song Two"),
         ),
         (
             ("/tmp/01-The_Artist-Song_One.m4a", 1, "The_Artist", "Song_One"),
@@ -88,3 +102,64 @@ def test_fromfilename(song1, song2):
     assert task.items[1].track == song2[1]
     assert task.items[1].artist == song2[2]
     assert task.items[1].title == song2[3]
+
+
+@pytest.mark.parametrize(
+    "name, expected",
+    [
+        ("01 The Artist - Song", (1, "The Artist", "Song")),
+        # The artist stays whole, even though a later pattern takes the number.
+        ("50 Cent - Song", (50, "50 Cent", "Song")),
+    ],
+)
+def test_single_numbered_artist(name, expected):
+    item = Item(f"/tmp/{name}.m4a")
+    fromfilename.FromFilenamePlugin().filename_task(Task([item]), Session())
+    assert (item.track, item.artist, item.title) == expected
+
+
+class TestAsIsImport(PluginMixin, AutotagImportHelper):
+    """Filled fields end up in as-is imported files (#5413, #5597)."""
+
+    plugin = "fromfilename"
+    matching = AutotagStub.NONE
+
+    def _prepare(self):
+        for name, title in (("untagged", None), ("tagged", "Tagged")):
+            album = self.import_path / name
+            album.mkdir()
+            media = MediaFile(self.prepare_track_for_import(1, album))
+            media.title = title
+            media.artist = media.track = None
+            media.save()
+            os.rename(media.path, album / "01 Some Artist - Some Title.mp3")
+
+    @pytest.mark.parametrize("write", [True, False])
+    @pytest.mark.parametrize("autotag", [True, False])
+    def test_writes_filled_fields(self, monkeypatch, autotag, write):
+        self._prepare()
+        written = []
+        try_write = LibItem.try_write
+        monkeypatch.setattr(
+            "beets.library.Item.try_write",
+            lambda item: written.append(item.path) or try_write(item),
+        )
+        self.setup_importer(autotag=autotag, write=write)
+        self.importer.default_choice = Action.ASIS
+        self.importer.run()
+
+        item = self.lib.items("title:Some").get()
+        assert (item.track, item.artist) == (1, "Some Artist")
+        media = MediaFile(item.path)
+        if write:
+            assert (media.title, media.track) == ("Some Title", 1)
+            assert media.artist == "Some Artist"
+            assert item.mtime == item.current_mtime()
+        else:
+            assert not media.title
+        # The tagged file and the originals are never rewritten.
+        assert written == ([item.path] if write else [])
+        source = (
+            self.import_path / "untagged" / "01 Some Artist - Some Title.mp3"
+        )
+        assert not MediaFile(source).title
