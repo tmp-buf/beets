@@ -7,11 +7,12 @@ from functools import cached_property, lru_cache
 from typing import TYPE_CHECKING
 
 from beets import config, plugins, ui
+from beets.autotag import Info
 
 if TYPE_CHECKING:
     import optparse
 
-    from beets.autotag import AlbumInfo, Info, TrackInfo
+    from beets.autotag import AlbumInfo, TrackInfo
     from beets.importer import ImportSession, ImportTask
     from beets.library import Album, Item, Library
 
@@ -361,6 +362,21 @@ class FtInTitlePlugin(plugins.BeetsPlugin):
             self._log.info("artist: {} -> {}", artist, track_artist)
             metadata["artist"] = track_artist
             changed |= artist != track_artist
+
+            # Fetched metadata gets its artist replaced with the credit when
+            # it is applied, so the credit must not bring the feature back.
+            if (
+                isinstance(metadata, Info)
+                and config["artist_credit"]
+                and (credit := metadata.artist_credit)
+            ):
+                credit_no_feat, _ = split_on_feat(
+                    credit,
+                    for_artist=not contains_feat(artist, self.custom_words),
+                    custom_words=self.custom_words,
+                )
+                metadata["artist_credit"] = credit_no_feat
+                changed |= credit != credit_no_feat
 
         if artist_sort := metadata.get("artist_sort"):
             # Just strip the featured artist from the sort name. Generic
