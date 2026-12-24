@@ -1673,11 +1673,34 @@ class TestWrite(TestHelper):
 
     def test_write_date_field(self):
         # Since `date` is not a MediaField, this should do nothing.
-        item = self.add_item_fixture()
+        item = self.add_item_fixture(year=2001)
         clean_year = item.year
         item.date = "foo"
         item.write()
         assert MediaFile(item.filepath).year == clean_year
+
+    @pytest.mark.parametrize("ext", ["mp3", "flac", "m4a", "ogg"])
+    def test_unknown_date_is_removed(self, ext):
+        (item,) = self.add_item_fixtures(ext=ext)
+        media = MediaFile(item.filepath)
+        media.update({"year": 0, "original_year": 0})
+        media.save()
+        assert MediaFile(item.filepath).year == 0
+        item.update({"year": 0, "original_year": 0})
+
+        item.write()
+
+        media = MediaFile(item.filepath)
+        assert media.year is None
+        assert media.original_year is None
+
+    def test_year_only_date(self):
+        (item,) = self.add_item_fixtures(ext="flac")
+        item.update({"year": 1999, "month": 0, "day": 0})
+
+        item.write()
+
+        assert MediaFile(item.filepath).mgfile["DATE"] == ["1999"]
 
 
 class TestItemRead(PytestItemHelper):

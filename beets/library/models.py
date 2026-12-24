@@ -1070,6 +1070,25 @@ class Item(LibModel):
 
         self.path = read_path
 
+    @staticmethod
+    def _file_tag_overrides(tags: Mapping[str, Any] | Item) -> dict[str, Any]:
+        """Return the media fields whose file value differs from `tags`.
+
+        A ``None`` value means that the tag is removed from the file.
+        """
+        overrides: dict[str, Any] = {}
+        # Without a year there is no date: writing it would yield "0000".
+        for prefix in ("", "original_"):
+            if not tags.get(f"{prefix}year"):
+                overrides.update(
+                    {
+                        f"{prefix}{part}": None
+                        for part in ("year", "month", "day")
+                    }
+                )
+
+        return overrides
+
     def write(
         self,
         path: bytes | None = None,
@@ -1113,6 +1132,7 @@ class Item(LibModel):
             raise ReadError(path, exc)
 
         # Write the tags to the file.
+        item_tags.update(self._file_tag_overrides(item_tags))
         mediafile.update(item_tags)
         try:
             mediafile.save()
