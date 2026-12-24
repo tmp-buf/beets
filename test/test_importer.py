@@ -8,6 +8,7 @@ import shutil
 import stat
 import sys
 import threading
+import time
 import unicodedata
 import unittest
 from contextlib import contextmanager
@@ -1498,6 +1499,28 @@ class TestImportDuplicateAlbum(PluginMixin, ImportHelper):
         assert len(self.lib.albums()) == 1
         assert len(self.lib.items()) == 2
 
+    def test_merge_keeps_album_data_if_new_track_comes_first(self):
+        """The merged album keeps its art, whichever track sorts first."""
+        album = self.lib.albums().get()
+        item = album.items().get()
+        item.track = 9
+        item.store()
+        album.set_art(_common.RSRC / "abbey.jpg")
+        album["flex"] = "kept"
+        album.store()
+        self._prepare_duplicate_import_file(album)
+        self.config["import"]["autotag"] = False
+        self.config["import"]["duplicate_action"] = "merge"
+
+        self.importer.run()
+
+        (album,) = self.lib.albums()
+        assert [i.track for i in album.items()] == [1, 9]
+        assert album.flex == "kept"
+        assert album.art_filepath
+        assert album.art_filepath.exists()
+        assert album.art_filepath.parent == album.filepath
+
     def test_import_asis_skips_already_merged_task(self):
         self.config["import"]["autotag"] = False
         self.config["import"]["copy"] = False
@@ -1564,7 +1587,7 @@ class TestImportDuplicateAlbumThreaded(PluginMixin, ImportHelper):
     def setup_beets(self):
         super().setup_beets()
         self.add_album_fixture(albumartist="artist", album="album")
-        self.prepare_album_for_import(1)
+        self.prepare_album_for_import(2)
         self.importer = self.setup_importer(
             duplicate_keys={"album": "albumartist album"}
         )
@@ -1590,6 +1613,105 @@ class TestImportDuplicateAlbumThreaded(PluginMixin, ImportHelper):
         assert len(album_dirs) == 1, (
             f"expected single album dir, got {album_dirs}"
         )
+
+    def _run_with_slow_first_task(self, action, error=None):
+        """Import three one-track parts of one album, keeping the first
+        task busy in a plugin stage while the second resolves its duplicate.
+        """
+        # An unrelated album in between, so that SQLite does not reuse the ids
+        # of removed rows and thereby hide that they are gone.
+        for num, album in enumerate(["Split", "Other", "Split", "Split"], 1):
+            part = self.import_path / f"part_{num}"
+            part.mkdir()
+            media = MediaFile(self.prepare_track_for_import(num, part))
+            media.albumartist = media.album = album
+            media.save()
+        self.setup_importer(
+            autotag=False,
+            duplicate_action=action,
+            duplicate_keys={"album": "albumartist album", "item": "title"},
+        )
+        self.importer.paths = [os.fsencode(self.import_path)]
+        shutil.rmtree(self.import_path / "album")
+
+        resolving = threading.Event()
+        get_action = self.importer.get_duplicate_action
+
+        def get_duplicate_action(task, found):
+            resolving.set()
+            return get_action(task, found)
+
+        def slow_stage(session, task):
+            if task.items[0].track == 1:
+                assert resolving.wait(10)
+                # Leave time for an unsynchronized importer to go on.
+                time.sleep(0.3)
+                if error:
+                    raise error
+                task.album.set_art(_common.RSRC / "abbey.jpg")
+                task.album.store()
+
+        self.importer.get_duplicate_action = get_duplicate_action
+        self.config["threaded"] = True
+        with patch("beets.plugins.import_stages", return_value=[slow_stage]):
+            self.importer.run()
+
+    def test_merge_waits_for_in_flight_task(self):
+        """An album may not be merged away while an earlier task still
+        processes it (#4944).
+        """
+        self._run_with_slow_first_task("merge")
+
+        (album,) = self.lib.albums("album:Split")
+        items = sorted(album.items(), key=lambda i: i.track)
+        assert [i.title for i in items] == [f"Tag Track {n}" for n in (1, 3, 4)]
+        assert len({i.filepath.parent for i in items}) == 1
+        for item in items:
+            assert item.filepath.is_relative_to(self.lib_path)
+            assert item.filepath.exists()
+        # Neither tracks nor art were left behind or duplicated.
+        album_files = {p.name for p in items[0].filepath.parent.iterdir()}
+        assert album_files == {i.filepath.name for i in items} | {"cover.jpg"}
+
+        assert album.art_filepath
+        assert album.art_filepath.exists()
+
+    def test_failing_in_flight_task_stops_waiting_merge(self):
+        """The merge must neither wait forever nor hide the actual error."""
+        with pytest.raises(RuntimeError, match="stage failed"):
+            self._run_with_slow_first_task(
+                "merge", error=RuntimeError("stage failed")
+            )
+
+        assert [i.title for i in self.lib.items("album:Split")] == [
+            "Tag Track 1"
+        ]
+
+    def test_merge_of_groups_from_same_directory(self):
+        """Groups split up inside a single stage don't wait for each other."""
+        for media, artist in zip(self.import_media, ("A", "B")):
+            media.artist = artist
+            media.save()
+        self.setup_importer(
+            duplicate_action="merge", duplicate_keys={"album": "album"}
+        )
+        self.importer.add_choice(importer.Action.ALBUMS)
+        self.importer.default_choice = importer.Action.ASIS
+        self.config["threaded"] = True
+
+        self.importer.run()
+
+        (album,) = self.lib.albums("album:Tag")
+        assert {i.artist for i in album.items()} == {"A", "B"}
+
+    def test_remove_waits_for_in_flight_task(self):
+        """Each part replaces the previous one; the last survives (#4944)."""
+        self._run_with_slow_first_task("remove")
+
+        (album,) = self.lib.albums("album:Split")
+        (item,) = album.items()
+        assert item.title == "Tag Track 4"
+        assert item.filepath.exists()
 
 
 def item_candidates_mock(*args, **kwargs):

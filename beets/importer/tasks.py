@@ -864,6 +864,14 @@ class ImportTask(BaseImportTask):
 
         if self.is_album:
             replaced_album = self.replaced_albums.get(self.album.path)
+            if not replaced_album and len(self.replaced_albums) == 1:
+                # A merge puts new files next to those of the old album, so
+                # the album's path may be that of a new file. It still is the
+                # same album if none of its items were left behind.
+                (old_album,) = self.replaced_albums.values()
+                old_id = old_album.id or 0
+                if old_id == self.album.id or not lib.get_album(old_id):
+                    replaced_album = old_album
             if replaced_album:
                 album_fields = _reduce_and_log(
                     self.album,

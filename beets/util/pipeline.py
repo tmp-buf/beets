@@ -247,6 +247,19 @@ def _allmsgs(obj: Any) -> Iterable[Any]:
     return [obj]
 
 
+def _pull_through(coros: Sequence[Any], msg: Any) -> Iterator[Any]:
+    """Send `msg` through all of `coros`, yielding what comes out at the end.
+
+    Each message leaves the last stage before the next one enters the first,
+    so a stage never handles a message while earlier ones are still held up.
+    """
+    if not coros:
+        yield msg
+        return
+    for out in _allmsgs(coros[0].send(msg)):
+        yield from _pull_through(coros[1:], out)
+
+
 class PipelineThread(Thread):
     """Abstract base class for pipeline-stage threads."""
 
@@ -559,12 +572,5 @@ class Pipeline(Generic[Tpull, Tstage]):
 
         # Begin the pipeline.
         for out in coros[0]:
-            msgs = _allmsgs(out)
-            for coro in coros[1:]:
-                next_msgs: list[Any] = []
-                for msg in msgs:
-                    out = coro.send(msg)
-                    next_msgs.extend(_allmsgs(out))
-                msgs = next_msgs
-            for msg in msgs:
-                yield msg
+            for msg in _allmsgs(out):
+                yield from _pull_through(coros[1:], msg)

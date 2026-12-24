@@ -386,6 +386,7 @@ def manipulate_files(session: ImportSession, task: ImportTask) -> None:
 
     # Progress, cleanup, and event.
     task.finalize(session)
+    session.mark_done(task)
 
 
 # ---------------------------- Utility functions ----------------------------- #
@@ -404,6 +405,7 @@ def _apply_choice(session: ImportSession, task: ImportTask) -> None:
         task.apply_metadata()
         plugins.send("import_task_apply", session=session, task=task)
 
+    session.mark_in_flight(task)
     task.add(session.lib)
 
     # If ``set_fields`` is set, set those fields to the
@@ -427,6 +429,20 @@ def _resolve_duplicates(session: ImportSession, task: ImportTask) -> None:
             task.duplicate_action = session.get_duplicate_action(
                 task, found_duplicates
             )
+
+            if task.duplicate_action in (
+                DuplicateAction.MERGE,
+                DuplicateAction.REMOVE,
+                DuplicateAction.UPGRADE,
+            ):
+                # These replace the duplicates, which may belong to earlier
+                # tasks that later stages are still working on.
+                if not session.wait_for_in_flight():
+                    # The import is being aborted: leave everything alone.
+                    task.duplicate_action = DuplicateAction.SKIP
+                    return
+                # The files may have been moved in the meantime.
+                found_duplicates = task.find_duplicates(session.lib)
 
             if task.duplicate_action is DuplicateAction.UPGRADE:
                 if task.apply:

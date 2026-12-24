@@ -236,6 +236,19 @@ class MultiMessageTest(unittest.TestCase):
         pl = pipeline.Pipeline((_produce(), _multi_work()))
         assert list(pl.pull()) == [0, 0, 1, -1, 2, -2, 3, -3, 4, -4]
 
+    def test_pull_finishes_message_before_next(self):
+        log = []
+
+        @pipeline.stage
+        def record(name, i):
+            log.append((name, i))
+            return i
+
+        first = (pipeline.multiple([n, n + 1]) for n in (0, 2))
+        pl = pipeline.Pipeline([first, record("a"), record("b")])
+        assert list(pl.pull()) == [0, 1, 2, 3]
+        assert log == [(name, i) for i in range(4) for name in "ab"]
+
 
 class StageDecoratorTest(unittest.TestCase):
     def test_stage_decorator(self):
