@@ -2807,6 +2807,21 @@ class ReimportTest(AutotagImportTestCase):
         assert self._album().mb_albumid == "12345"
         assert self._item().mb_albumid == "12345"
 
+    @pytest.mark.skipif(not _common.HAVE_SYMLINK, reason="need symlinks")
+    def test_reimport_through_symlink_preserves_foreign_ids(self):
+        item = self._item()
+        item.mb_trackid = "12345"
+        item.write()
+        item.store()
+        link = self.temp_path / "link"
+        link.symlink_to(self.lib_path, target_is_directory=True)
+        self.setup_importer(import_dir=link, autotag=False)
+
+        self.importer.run()
+
+        assert self.lib.contains(self._item())
+        assert self._item().mb_trackid == "12345"
+
     def test_reimported_item_gets_new_metadata(self):
         self._setup_session(True)
         assert self._item().title == "t\xeftle 0"

@@ -1630,9 +1630,12 @@ class ImportTaskFactory:
 
         # The file does not hold IDs of other sources than MusicBrainz, but
         # the library does if this is a reimport.
-        if known := self.session.lib.items(PathQuery("path", item.path)).get():
-            ids = foreign_ids_missing_from(item, known)
-            item.update({**ids, "mtime": item.mtime})
+        lib = self.session.lib
+        for spelling in lib.path_spellings(item.path):
+            if known := lib.items(PathQuery("path", spelling)).get():
+                ids = foreign_ids_missing_from(item, known)
+                item.update({**ids, "mtime": item.mtime})
+                break
 
         return item
 
