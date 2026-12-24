@@ -48,6 +48,7 @@ class ImportSession:
     _is_resuming: dict[bytes, bool]
     _merged_items: set[PathBytes]
     _merged_dirs: set[PathBytes]
+    _imported_items: set[PathBytes]
     _in_flight: set[ImportTask]
 
     def __init__(
@@ -77,6 +78,7 @@ class ImportSession:
         self._is_resuming = {}
         self._merged_items = set()
         self._merged_dirs = set()
+        self._imported_items = set()
         self._in_flight = set()
         self._in_flight_changed = threading.Condition()
 
@@ -293,6 +295,14 @@ class ImportSession:
         }
         self._merged_dirs.update(dirs)
 
+    def merged_paths(self, task: ImportTask) -> set[PathBytes]:
+        """Return paths of the task's items that a merge took from the library."""
+        return self._merged_items & {i.path for i in task.imported_items()}
+
+    def all_imported(self, paths: set[PathBytes]) -> bool:
+        """Return whether all library `paths` were imported by this session."""
+        return paths <= self._imported_items
+
     def mark_in_flight(self, task: ImportTask) -> None:
         """Note that `task` is in the library but not fully processed yet."""
         with self._in_flight_changed:
@@ -300,6 +310,8 @@ class ImportSession:
 
     def mark_done(self, task: ImportTask) -> None:
         """Note that all stages have finished processing `task`."""
+        if not task.skip:
+            self._imported_items.update(i.path for i in task.imported_items())
         with self._in_flight_changed:
             self._in_flight.discard(task)
             self._in_flight_changed.notify_all()
