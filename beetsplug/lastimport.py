@@ -9,6 +9,7 @@ from beets import config, plugins, ui
 from beets.dbcore import types
 from beets.exceptions import UserError
 
+from ._utils.lastfm import describe_error
 from ._utils.playcount import update_play_counts
 
 if TYPE_CHECKING:
@@ -176,9 +177,12 @@ def import_lastfm(lib: Library, log: Logger) -> None:
 def fetch_tracks(user: str, page: int, limit: int) -> tuple[list[Track], int]:
     network = pylast.LastFMNetwork(api_key=config["lastfm"]["api_key"].get(str))
     user_obj = CustomUser(user, network)
-    results, total_pages = user_obj.get_top_tracks_by_page(
-        limit=limit, page=page
-    )
+    try:
+        results, total_pages = user_obj.get_top_tracks_by_page(
+            limit=limit, page=page
+        )
+    except pylast.PyLastError as exc:
+        raise UserError(f"Last.fm API error: {describe_error(exc)}") from exc
     return [
         {
             "mbid": t.item.mbid or "",

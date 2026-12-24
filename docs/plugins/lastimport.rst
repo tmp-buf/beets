@@ -59,10 +59,14 @@ options under the ``lastimport:`` section:
 - **retry_limit**: How many times should we re-send requests to Last.fm on
   failure? Default: 3.
 
-By default, the plugin will use beets's own Last.fm API key. You can also
-override it with your own API key:
+By default, the plugin will use beets's own Last.fm API key. Since December 1,
+2026, Last.fm only answers requests for API keys whose owner has a Pro
+subscription, and it currently rejects beets's key. Set the `API key`_ of your
+own Pro account instead:
 
 ::
 
     lastfm:
         api_key: your_api_key
+
+.. _api key: https://www.last.fm/api/account/create
