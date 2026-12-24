@@ -297,6 +297,42 @@ class TestMatch:
         assert NotQuery(q).match(item) != should_match
 
 
+class TestMultiValuedRegexp:
+    """Regexp queries match the individual values of multi-valued fields."""
+
+    @pytest.fixture(scope="class")
+    @classmethod
+    def lib(cls):
+        with TestHelper() as helper:
+            helper.add_item(
+                title="many",
+                genres=["Electro", "Electroclash", "Synth-pop"],
+                albumtypes=["album", "live"],
+            )
+            helper.add_item(title="one", genres=["Electroclash"])
+            helper.add_item(title="none", genres=[])
+            yield helper.lib
+
+    @pytest.mark.parametrize("fast", [True, False], ids=["sql", "python"])
+    @pytest.mark.parametrize(
+        "field, pattern, expected_titles",
+        [
+            _p("genres", "^Electro$", {"many"}, id="first-value"),
+            _p("genres", "^Electroclash$", {"many", "one"}, id="any-value"),
+            _p("genres", "Electro.*pop", set(), id="across-values"),
+            _p("genres", "^$", {"none"}, id="no-values"),
+            _p("albumtypes", "^live$", {"many"}, id="semicolon-delimited"),
+            _p("title", "^(one|none)$", {"one", "none"}, id="single-valued"),
+        ],
+    )
+    def test_match(self, lib, fast, field, pattern, expected_titles):
+        query = Item.field_query(field, pattern, RegexpQuery)
+        assert query.fast
+        query.fast = fast
+
+        assert {i.title for i in lib.items(query)} == expected_titles
+
+
 class TestPathQuery:
     """Tests for path-based querying functionality in the database system.
 

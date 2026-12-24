@@ -376,13 +376,21 @@ class PathQuery(FieldQuery[bytes]):
 class RegexpQuery(StringFieldQuery[Pattern[str]]):
     """A query that matches a regular expression in a specific Model field.
 
+    Multi-valued fields match when any of their individual values does. The
+    `delimiter` tells how such a field is stored in the database.
+
     Raises InvalidQueryError when the pattern is not a valid regular
     expression.
     """
 
     def __init__(
-        self, field_name: str, pattern: str, fast: bool = True
+        self,
+        field_name: str,
+        pattern: str,
+        fast: bool = True,
+        delimiter: str | None = None,
     ) -> None:
+        self.delimiter = delimiter
         pattern = self._normalize(pattern)
         try:
             pattern_re = re.compile(pattern)
@@ -395,7 +403,17 @@ class RegexpQuery(StringFieldQuery[Pattern[str]]):
         super().__init__(field_name, pattern_re, fast)
 
     def col_clause(self) -> tuple[str, Sequence[SQLiteType]]:
+        if self.delimiter:
+            return (
+                f" regexp({self.field}, ?, ?)",
+                [self.pattern.pattern, self.delimiter],
+            )
         return f" regexp({self.field}, ?)", [self.pattern.pattern]
+
+    @classmethod
+    def value_match(cls, pattern: Pattern[str], value: Any) -> bool:
+        # Treat a field without values as empty text, so that `^$` finds it.
+        return super().value_match(pattern, "" if value == [] else value)
 
     @staticmethod
     def _normalize(s: str) -> str:
