@@ -118,6 +118,25 @@ def test_single_numbered_artist(name, expected):
     assert (item.track, item.artist, item.title) == expected
 
 
+@pytest.mark.parametrize(
+    "artists, folder, expected",
+    [
+        (("Tagged", "Tagged"), "downloads/Album", ""),
+        (("One", "Two"), "downloads/Album", ""),
+        (("Band", "Band feat. X"), "Band/Album", "Band"),
+        (("", ""), "Band/Album", "Band"),
+    ],
+)
+def test_albumartist_from_directory(artists, folder, expected):
+    """A folder that no tagged artist agrees with is not the album artist."""
+    items = [
+        LibItem(path=f"/x/{folder}/{n}.mp3".encode(), title="t", artist=artist)
+        for n, artist in enumerate(artists)
+    ]
+    fromfilename.FromFilenamePlugin().filename_task(Task(items), Session())
+    assert [i.albumartist for i in items] == [expected] * 2
+
+
 class TestAsIsImport(PluginMixin, AutotagImportHelper):
     """Filled fields end up in as-is imported files (#5413, #5597)."""
 
