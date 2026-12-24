@@ -164,6 +164,16 @@ This branch carries two major sets of improvements on top of Beets 2.15.0: **per
 - **`beetsplug/doctor.py`**: read-only `beet doctor` audit (incomplete albums, missing art / `original_year`, audio files under `directory` not in the DB, sibling folders differing only by case).
 - **`beetsplug/discogs/__init__.py`**: OAuth/client setup is lazy via `__getattr__("discogs_client")`, so non-import commands never prompt.
 
+### H. Upstream Issue Fixes (invariants)
+- **IDs**: files' `mb_*` tags only ever hold MusicBrainz UUIDs. IDs of other sources live in the database only (`beets/util/id_extractors.py`, `Item.write`/`read`, `ImportTaskFactory.read_item`); a non-MB match never replaces an existing MBID, and album-level IDs are decided once per album. Plugins needing a source's own ID use `beetsplug/_utils/source_ids.py`.
+- **Dates / length**: unknown years are removed from files, never written as `0000`; `length` always comes from the audio.
+- **Duplicates**: every duplicate action except skip waits for in-flight tasks (`ImportSession.wait_for_in_flight`). Paths are compared through `Library.path_spellings` (symlinks). "Remove old" keeps files when no file operation is enabled.
+- **Pruning**: use `Library.prune_dirs`, which protects tracked files, not `util.prune_dirs`, for library folders.
+- **Album.items()** is ordered by disc and track. `beet update` stores albums with `inherit=False`.
+- **Plugin hook**: `BeetsPlugin.track_penalties(item, info)` adds match penalties; `assign_items` and `track_distance` must both apply it.
+- `ui.color` defaults to `auto` (tty only).
+- Never use `git stash` with several worktrees: they share one stash list.
+
 ---
 
 ## 4. Coding Conventions & Subtle Pitfalls
