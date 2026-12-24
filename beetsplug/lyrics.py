@@ -186,6 +186,18 @@ class LyricsRequestHandler(RequestHandler):
 
         return None
 
+    def request(self, *args, **kwargs) -> requests.Response:
+        """Perform HTTP request, treating an unfollowed redirect as an error.
+
+        ``raise_for_status`` accepts 3xx responses, but their body is never the
+        requested content.
+        """
+        response = super().request(*args, **kwargs)
+        if error := self.status_to_error(response.status_code):
+            raise error(response=response)
+
+        return response
+
     def debug(self, message: str, *args) -> None:
         """Log a debug message with the class name."""
         self._log.debug(f"{self.__class__.__name__}: {message}", *args)
