@@ -240,6 +240,13 @@ class FromFilenamePlugin(plugins.BeetsPlugin):
             inferred_artist, inferred_album, inferred_year = (
                 infer_album_from_paths([i.path for i in items if i.path])
             )
+            # The parent directory may be anything, such as "downloads/new", so
+            # only take it for the album artist if no tagged artist disagrees.
+            artists = {i.artist.lower() for i in items if i.artist}
+            is_albumartist = bool(inferred_artist) and (
+                not artists
+                or any(a.startswith(inferred_artist.lower()) for a in artists)
+            )
             for item in items:
                 if inferred_album and hasattr(item, "album") and not item.album:
                     item.album = inferred_album
@@ -248,7 +255,7 @@ class FromFilenamePlugin(plugins.BeetsPlugin):
                     item.artist = inferred_artist
                     self._log.info("Artist replaced with: {.artist}", item)
                 if (
-                    inferred_artist
+                    is_albumartist
                     and hasattr(item, "albumartist")
                     and not item.albumartist
                 ):
