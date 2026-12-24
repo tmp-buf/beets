@@ -448,13 +448,11 @@ def _resolve_duplicates(session: ImportSession, task: ImportTask) -> None:
                 task, found_duplicates
             )
 
-            if task.duplicate_action in (
-                DuplicateAction.MERGE,
-                DuplicateAction.REMOVE,
-                DuplicateAction.UPGRADE,
-            ):
-                # These replace the duplicates, which may belong to earlier
-                # tasks that later stages are still working on.
+            if task.duplicate_action is not DuplicateAction.SKIP:
+                # The duplicates may belong to earlier tasks that later stages
+                # are still working on, so they can't be replaced yet. Neither
+                # can new ones be added: an earlier task that is about to
+                # remove its own duplicates would take them for old ones.
                 if not session.wait_for_in_flight():
                     # The import is being aborted: leave everything alone.
                     task.duplicate_action = DuplicateAction.SKIP
