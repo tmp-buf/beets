@@ -14,7 +14,7 @@ from beets.autotag import (
     TrackMatch,
     correct_list_fields,
 )
-from beets.library import Item
+from beets.library import Album, Item
 from beets.test.helper import BeetsTestCase
 from beets.util import AttrDict
 
@@ -332,6 +332,42 @@ class TestFromScratch:
 
         assert item.artist == "track artist"
         assert item.comments == ""
+
+
+def test_foreign_ids_do_not_replace_mbids():
+    mbid = "28e32c71-1450-463e-92bf-e0a46446fc11"
+    other_mbid = "7edb51cb-77d6-4416-a23c-3a8c2994a2c7"
+    tagged = Item(
+        mb_albumid=mbid, mb_trackid=mbid, mb_artistid=mbid, mb_artistids=[mbid]
+    )
+    untagged = Item()
+
+    def apply(id_):
+        tracks = [TrackInfo(track_id=id_, artist_id=id_) for _ in range(2)]
+        info = AlbumInfo(tracks, album_id=id_)
+        match = AlbumMatch(
+            Distance(), info, {tagged: tracks[0], untagged: tracks[1]}
+        )
+        match.apply_metadata()
+        match.apply_album_metadata(album)
+
+    album = Album(mb_albumid=mbid)
+    apply("12345")
+
+    assert album.mb_albumid == mbid
+    assert tagged.mb_albumid == mbid
+    assert tagged.mb_trackid == mbid
+    assert tagged.mb_artistid == mbid
+    assert tagged.mb_artistids == [mbid]
+    assert untagged.mb_albumid == "12345"
+    assert untagged.mb_trackid == "12345"
+    assert untagged.mb_artistids == ["12345"]
+
+    apply(other_mbid)
+
+    assert album.mb_albumid == other_mbid
+    assert tagged.mb_albumid == other_mbid
+    assert untagged.mb_trackid == other_mbid
 
 
 def test_apply_metadata_keeps_item_length():

@@ -10,6 +10,7 @@ from functools import cached_property
 from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple, TypeVar
 
 from beets import config, logging, metadata_plugins, plugins
+from beets.util.id_extractors import without_mbid_replacements
 
 from .distance import (
     VA_ARTISTS,
@@ -362,11 +363,11 @@ class AlbumMatch(Match):
             if self.from_scratch(from_scratch):
                 item.clear()
 
-            item.update(data)
+            item.update(without_mbid_replacements(data, item))
 
     def apply_album_metadata(self, album: Album) -> None:
         """Apply album-level metadata to the Album object."""
-        album.update(self.info.item_data)
+        album.update(without_mbid_replacements(self.info.item_data, album))
 
 
 @dataclass
@@ -404,7 +405,9 @@ class TrackMatch(Match):
         if self.from_scratch(from_scratch):
             self.item.clear()
 
-        self.item.update(self.info.item_data)
+        self.item.update(
+            without_mbid_replacements(self.info.item_data, self.item)
+        )
 
 
 # A structure for holding a set of possible matches to choose between. This

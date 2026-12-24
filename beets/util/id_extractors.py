@@ -3,8 +3,16 @@
 from __future__ import annotations
 
 import re
+from typing import TYPE_CHECKING, Any, TypeAlias
 
 from beets import logging
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Mapping
+
+    from beets.library.models import LibModel
+
+    Fields: TypeAlias = Mapping[str, Any] | LibModel
 
 log = logging.getLogger("beets")
 
@@ -36,6 +44,84 @@ PATTERN_BY_SOURCE = {
     "tidal": re.compile(r"(?:^|tidal\.com/(?:browse/)?(?:album|track)/)(\d+)"),
 }
 
+MBID_PATTERN = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
+
+# Library fields stored in MusicBrainz file tags. Metadata sources other than
+# MusicBrainz keep their own IDs in the same fields, but only in the database.
+# A single value and its list are backed by the same tag, so they go together.
+MBID_FIELD_GROUPS = (
+    ("mb_albumid",),
+    ("mb_trackid",),
+    ("mb_releasetrackid",),
+    ("mb_releasegroupid",),
+    ("mb_workid",),
+    ("mb_artistid", "mb_artistids"),
+    ("mb_albumartistid", "mb_albumartistids"),
+)
+
+
+def _group_ids(data: Fields, group: Iterable[str]) -> list[str]:
+    """Return the non-empty IDs held by the given fields."""
+    ids: list[str] = []
+    for field in group:
+        value = data.get(field)
+        values = value if isinstance(value, list) else [value]
+        ids.extend(str(v) for v in values if v)
+    return ids
+
+
+def _is_foreign(ids: list[str]) -> bool:
+    """Return whether any ID does not come from MusicBrainz.
+
+    An MBID may be surrounded by other text: some taggers join several IDs.
+    """
+    return any(not MBID_PATTERN.search(i) for i in ids)
+
+
+def without_mbid_replacements(
+    new: Mapping[str, Any], current: Fields
+) -> dict[str, Any]:
+    """Return ``new`` without foreign IDs that would replace current MBIDs."""
+    data = dict(new)
+    for group in MBID_FIELD_GROUPS:
+        if _is_foreign(_group_ids(new, group)) and any(
+            map(MBID_PATTERN.search, _group_ids(current, group))
+        ):
+            for field in group:
+                data.pop(field, None)
+    return data
+
+
+def foreign_ids_missing_from(new: Fields, current: Fields) -> dict[str, Any]:
+    """Return foreign IDs in ``current`` for which ``new`` has no ID at all.
+
+    They are never written to files, so their absence there means nothing.
+    """
+    return {
+        field: current.get(field)
+        for group in MBID_FIELD_GROUPS
+        if _is_foreign(_group_ids(current, group))
+        and not _group_ids(new, group)
+        for field in group
+    }
+
+
+def foreign_id_overrides(data: Fields) -> dict[str, Any]:
+    """Return replacement values for the fields in ``data`` with foreign IDs.
+
+    Only MBIDs are kept, and the value is ``None`` when there are none.
+    """
+    overrides: dict[str, Any] = {}
+    for group in MBID_FIELD_GROUPS:
+        if not _is_foreign(ids := _group_ids(data, group)):
+            continue
+        mbids = list(dict.fromkeys(filter(MBID_PATTERN.search, ids))) or None
+        for field in group:
+            overrides[field] = (
+                mbids if field.endswith("ids") else mbids and mbids[0]
+            )
+    return overrides
+
 
 def extract_release_id(source: str, id_: str) -> str | None:
     """Extract the release ID from a given source and ID.
@@ -52,6 +138,10 @@ def extract_release_id(source: str, id_: str) -> str | None:
             source,
         )
         return id_
+
+    # The digits an MBID may start with are not an ID of another source.
+    if source.lower() != "musicbrainz" and MBID_PATTERN.fullmatch(str(id_)):
+        return None
 
     if m := source_pattern.search(str(id_)):
         return m[1]

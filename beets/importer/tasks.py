@@ -19,6 +19,7 @@ from beets.autotag import AlbumMatch, Source, tag_album, tag_item
 from beets.dbcore.query import PathQuery
 from beets.util import extension
 from beets.util.extension import remux_mpeglayer3_wav
+from beets.util.id_extractors import foreign_ids_missing_from
 
 from .actions import Action, DuplicateAction
 from .state import ImportState
@@ -1473,12 +1474,20 @@ class ImportTaskFactory:
                 path = mp3_path
 
         try:
-            return library.Item.from_path(path)
+            item = library.Item.from_path(path)
         except library.ReadError as exc:
             if isinstance(exc.reason, mediafile.FileTypeError):
                 # Silently ignore other non-music files.
                 pass
-        return None
+            return None
+
+        # The file does not hold IDs of other sources than MusicBrainz, but
+        # the library does if this is a reimport.
+        if known := self.session.lib.items(PathQuery("path", item.path)).get():
+            ids = foreign_ids_missing_from(item, known)
+            item.update({**ids, "mtime": item.mtime})
+
+        return item
 
 
 _MULTIDISC_MARKERS = (
