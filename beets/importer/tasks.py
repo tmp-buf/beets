@@ -8,6 +8,7 @@ import tarfile
 import time
 from collections import defaultdict
 from collections.abc import Callable
+from contextlib import suppress
 from functools import cached_property
 from tempfile import mkdtemp
 from typing import TYPE_CHECKING, Any, AnyStr, Protocol, cast
@@ -162,16 +163,32 @@ def resolve_upgrade_target(
     return kept, superseded, [album_id] if album_id else []
 
 
-def _delete_library_file(
-    lib: library.Library, path: Path, description: str
-) -> None:
-    """Delete a file inside the library directory and prune any
-    directories left empty by its removal.
+def _resolve_parent(path: util.PathBytes) -> util.PathBytes:
+    """Resolve symlinks in the directory part of `path`.
+
+    The file itself is not resolved: a link to a file is a separate directory
+    entry, which can be deleted without affecting its target.
     """
-    if lib.contains(path):
-        log.debug("deleting {} {}", description, path)
-        util.remove(path)
-        lib.prune_dirs(path.parent)
+    dirname, basename = os.path.split(path)
+    return os.path.join(os.path.realpath(dirname), basename)
+
+
+def _path_spellings(
+    lib: library.Library, path: util.PathBytes
+) -> list[util.PathBytes]:
+    """Return the paths under which `lib` may have stored the file at `path`,
+    which can be reached through a symlinked directory.
+    """
+    spellings = [path]
+    resolved = _resolve_parent(path)
+    directory = os.fsencode(lib.directory)
+    real_directory = os.path.join(os.path.realpath(directory), b"")
+    if resolved.startswith(real_directory):
+        spellings.append(
+            os.path.join(directory, resolved[len(real_directory) :])
+        )
+    spellings.append(resolved)
+    return util.unique_list(spellings)
 
 
 class BaseImportTask:
@@ -401,6 +418,52 @@ class ImportTask(BaseImportTask):
             duplicate_items += album.items()
         return duplicate_items
 
+    @cached_property
+    def _incoming_files(
+        self,
+    ) -> tuple[set[util.PathBytes], set[tuple[int, int]]]:
+        """Resolved paths and `(device, inode)` pairs of the task's files.
+
+        Only used right before the files are manipulated.
+        """
+        paths = {os.path.realpath(item.path) for item in self.items}
+        inodes = set()
+        for path in paths:
+            with suppress(OSError):
+                stat = os.stat(util.syspath(path))
+                inodes.add((stat.st_dev, stat.st_ino))
+        return paths, inodes
+
+    def _is_incoming_file(self, path: Path) -> bool:
+        """Check whether deleting `path` would delete a file of this task."""
+        paths, inodes = self._incoming_files
+        if _resolve_parent(os.fsencode(path)) in paths:
+            return True
+        try:
+            stat = os.lstat(util.syspath(path))
+        except OSError:
+            return False
+        # Catches other aliases, such as a differently-cased name. A file with
+        # several hard links survives the removal of one of them.
+        return stat.st_nlink == 1 and (stat.st_dev, stat.st_ino) in inodes
+
+    def _delete_library_file(
+        self, lib: library.Library, path: Path, description: str
+    ) -> None:
+        """Delete a file inside the library directory and prune any
+        directories left empty by its removal.
+
+        Files which are being imported by this task are kept.
+        """
+        if not lib.contains(path):
+            return
+        if self._is_incoming_file(path):
+            log.debug("keeping {} {}: it is being imported", description, path)
+            return
+        log.debug("deleting {} {}", description, path)
+        util.remove(path)
+        lib.prune_dirs(path.parent)
+
     def remove_duplicates(self, lib: library.Library) -> None:
         if self._upgrade_superseded is not None:
             self._remove_upgrade_duplicates(lib)
@@ -412,13 +475,13 @@ class ImportTask(BaseImportTask):
         for album in duplicate_albums:
             for item in album.items():
                 item.remove(with_album=False)
-                _delete_library_file(lib, item.filepath, "duplicate")
+                self._delete_library_file(lib, item.filepath, "duplicate")
 
             artpath = album.art_filepath
             album.remove(with_items=False)
 
             if artpath:
-                _delete_library_file(lib, artpath, "duplicate album art")
+                self._delete_library_file(lib, artpath, "duplicate album art")
 
     def _remove_upgrade_duplicates(self, lib: library.Library) -> None:
         """Remove only the old items superseded by an upgrade.
@@ -434,7 +497,7 @@ class ImportTask(BaseImportTask):
         log.debug("upgrade: removing {} superseded item(s)", len(superseded))
         for item in superseded:
             item.remove(with_album=False)
-            _delete_library_file(lib, item.filepath, "superseded")
+            self._delete_library_file(lib, item.filepath, "superseded")
 
         grafted = False
         for album_id in self._upgrade_old_albums or []:
@@ -447,7 +510,9 @@ class ImportTask(BaseImportTask):
                 artpath = old_album.art_filepath
                 old_album.remove(with_items=False)
                 if artpath:
-                    _delete_library_file(lib, artpath, "duplicate album art")
+                    self._delete_library_file(
+                        lib, artpath, "duplicate album art"
+                    )
             elif not grafted:
                 # Partial overlap: keep the album together by moving the
                 # kept new items onto the surviving old album, rather than
@@ -518,7 +583,7 @@ class ImportTask(BaseImportTask):
             new_paths = [os.path.realpath(item.path) for item in items]
             for old_path in self.old_paths:
                 # Only delete files that were actually copied.
-                if old_path not in new_paths:
+                if os.path.realpath(old_path) not in new_paths:
                     util.remove(old_path, False)
                     self.prune(old_path)
 
@@ -586,7 +651,14 @@ class ImportTask(BaseImportTask):
             # i.e. album is being completely re-imported by the task,
             # in which case it is not a duplicate (will be replaced).
             album_paths = {i.path for i in album.items()}
-            if not (album_paths <= task_paths):
+            if album_paths <= task_paths:
+                continue
+            # The same files may be spelled differently, e.g. when imported
+            # through a symlinked directory.
+            if not (
+                {_resolve_parent(p) for p in album_paths}
+                <= {_resolve_parent(p) for p in task_paths}
+            ):
                 duplicates.append(album)
 
         return duplicates
@@ -726,7 +798,15 @@ class ImportTask(BaseImportTask):
         )
         replaced_album_ids = set()
         for item in self.imported_items():
-            dup_items = list(lib.items(query=PathQuery("path", item.path)))
+            dup_items = [
+                dup_item
+                for path in _path_spellings(lib, item.path)
+                for dup_item in lib.items(query=PathQuery("path", path))
+            ]
+            if dup_items and item.path not in {i.path for i in dup_items}:
+                # Keep the spelling known to the library, so that the file is
+                # recognized as being in the library from now on.
+                item.path = dup_items[0].path
             self.replaced_items[item] = dup_items
             for dup_item in dup_items:
                 if (
@@ -929,7 +1009,9 @@ class SingletonImportTask(ImportTask):
         found_items = []
         for other_item in lib.items(dup_query):
             # Existing items not considered duplicates.
-            if other_item.path != self.item.path:
+            if other_item.path != self.item.path and _resolve_parent(
+                other_item.path
+            ) != _resolve_parent(self.item.path):
                 found_items.append(other_item)
         return found_items
 
@@ -944,7 +1026,7 @@ class SingletonImportTask(ImportTask):
         log.debug("removing {} old duplicated items", len(duplicate_items))
         for item in duplicate_items:
             item.remove()
-            _delete_library_file(lib, item.filepath, "duplicate")
+            self._delete_library_file(lib, item.filepath, "duplicate")
 
     def _remove_upgrade_duplicates(self, lib: library.Library) -> None:
         """Remove the superseded old item(s).
@@ -957,7 +1039,7 @@ class SingletonImportTask(ImportTask):
         log.debug("upgrade: removing {} superseded item(s)", len(superseded))
         for item in superseded:
             item.remove()
-            _delete_library_file(lib, item.filepath, "superseded")
+            self._delete_library_file(lib, item.filepath, "superseded")
 
     def add(self, lib: library.Library) -> None:
         with lib.transaction():
