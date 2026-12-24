@@ -278,6 +278,8 @@ class ImportTask(BaseImportTask):
     candidates: Sequence[AlbumMatch | TrackMatch] | None = None
     rec: Recommendation | None = None
     duplicate_action: DuplicateAction | None = None
+    # Whether `remove_duplicates` only removes the library entries.
+    keep_old_files = False
 
     # Set by `apply_upgrade` when `duplicate_action` is UPGRADE; consumed
     # by `remove_duplicates` to know which old items to remove and which
@@ -453,12 +455,20 @@ class ImportTask(BaseImportTask):
         """Delete a file inside the library directory and prune any
         directories left empty by its removal.
 
-        Files which are being imported by this task are kept.
+        Files which are being imported by this task are kept, and so are all
+        files if `keep_old_files` is set.
         """
         if not lib.contains(path):
             return
         if self._is_incoming_file(path):
             log.debug("keeping {} {}: it is being imported", description, path)
+            return
+        if self.keep_old_files:
+            log.info(
+                "No file operation is enabled, keeping {} on disk: {}",
+                description,
+                path,
+            )
             return
         log.debug("deleting {} {}", description, path)
         util.remove(path)

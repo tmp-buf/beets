@@ -354,12 +354,6 @@ def manipulate_files(session: ImportSession, task: ImportTask) -> None:
     finalizes each task.
     """
     if not task.skip:
-        if task.duplicate_action in (
-            DuplicateAction.REMOVE,
-            DuplicateAction.UPGRADE,
-        ):
-            task.remove_duplicates(session.lib)
-
         if session.config["move"]:
             operation = MoveOperation.MOVE
         elif session.config["copy"]:
@@ -374,6 +368,15 @@ def manipulate_files(session: ImportSession, task: ImportTask) -> None:
             operation = MoveOperation.REFLINK
         else:
             operation = None
+
+        if task.duplicate_action in (
+            DuplicateAction.REMOVE,
+            DuplicateAction.UPGRADE,
+        ):
+            # Without a file operation beets does not manage the files, so the
+            # old ones must stay on disk.
+            task.keep_old_files = operation is None
+            task.remove_duplicates(session.lib)
 
         task.manipulate_files(
             session=session,

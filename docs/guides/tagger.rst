@@ -245,7 +245,8 @@ the old and the new music; you can remove the existing music and choose the new
 stuff; or you can merge all the new and old tracks into a single album. If you
 choose that "remove" option, any duplicates will be removed from your library
 database---and, if the corresponding files are located inside of your beets
-library directory, the files themselves will be deleted as well.
+library directory, the files themselves will be deleted as well. The files are
+kept if beets is configured not to copy, move or link any files on import.
 
 If you choose "merge", beets will try re-importing the existing and new tracks
 as one bundle together. This is particularly helpful when you have an album
