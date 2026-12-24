@@ -39,7 +39,7 @@ from beets.util.functemplate import get_template
 
 from ..util import cached_classproperty
 from . import types
-from .query import MatchQuery, TrueQuery
+from .query import MatchQuery, RegexpQuery, TrueQuery
 from .sort import NullSort
 
 if TYPE_CHECKING:
@@ -1394,6 +1394,15 @@ class Database:
                 value = value.decode()
             return re.search(pattern, str(value)) is not None
 
+        def regexp_multi(
+            value: SQLiteType, pattern: str, delimiter: str
+        ) -> bool:
+            """Match the individual values of a multi-valued field."""
+            return RegexpQuery.value_match(
+                re.compile(pattern),
+                types.DelimitedString(delimiter).from_sql(value),
+            )
+
         def bytelower(bytestring: AnyStr | None) -> AnyStr | None:
             """A custom ``bytelower`` sqlite function so we can compare
             bytestrings in a semi case insensitive fashion.
@@ -1424,6 +1433,7 @@ class Database:
         )
 
         create_function("regexp", 2, regexp)
+        create_function("regexp", 3, regexp_multi)
         create_function("unidecode", 1, unidecode_null)
         create_function("bytelower", 1, bytelower)
 

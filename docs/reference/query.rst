@@ -97,7 +97,9 @@ tracks, so this command shows me all the releases I have from this year.
 
 For multi-valued tags (such as ``artists``, ``albumartists``, ``remixers``,
 ``lyricists``, ``composers``, or ``arrangers``), a regular expression search
-must be used to search for a single value within the multi-valued tag.
+must be used to search for a single value within the multi-valued tag. The
+expression is matched against each value separately, so ``genres::^Electro$``
+finds music that has ``Electro`` as one of its genres.
 
 Note that you can filter albums by querying tracks fields and vice versa:
 
