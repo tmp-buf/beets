@@ -347,6 +347,8 @@ class TrackInfo(Info):
     IGNORED_FIELDS: ClassVar[set[str]] = {
         *Info.IGNORED_FIELDS,
         "index",
+        # The audio file is the authority on its own length.
+        "length",
         "medium_total",
     }
     MEDIA_FIELD_MAP: ClassVar[dict[str, str]] = {

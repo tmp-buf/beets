@@ -334,6 +334,19 @@ class TestFromScratch:
         assert item.comments == ""
 
 
+def test_apply_metadata_keeps_item_length():
+    track_info = TrackInfo(title="title", length=286.0)
+    singleton, album_item = Item(length=286.302), Item(length=286.302)
+
+    TrackMatch(Distance(), track_info, singleton).apply_metadata()
+    AlbumMatch(
+        Distance(), AlbumInfo([track_info]), {album_item: track_info}
+    ).apply_metadata()
+
+    assert singleton.length == 286.302
+    assert album_item.length == 286.302
+
+
 @pytest.mark.parametrize(
     "overwrite_fields,expected_item_artist",
     [
