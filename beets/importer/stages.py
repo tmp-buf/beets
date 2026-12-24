@@ -16,6 +16,7 @@ from .tasks import (
     SentinelImportTask,
     SingletonImportTask,
     is_subdir_of_any_in_list,
+    resolve_parent,
     resolve_upgrade_target,
 )
 
@@ -497,7 +498,14 @@ def _merge_duplicates(
     # and duplicates together. It also has the paths of the duplicates, so a
     # sentinel records that the original paths are done.
     sentinel = _split_sentinel(task)
-    duplicate_items = task.duplicate_items(session.lib)
+    # A partial re-import may share files with the duplicates. The library
+    # entries of those get replaced by the ones of the task.
+    task_paths = {resolve_parent(i.path) for i in task.items}
+    duplicate_items = [
+        i
+        for i in task.duplicate_items(session.lib)
+        if resolve_parent(i.path) not in task_paths
+    ]
 
     # Duplicates would be reimported so make them look "fresh"
     _freshen_items(duplicate_items)
