@@ -146,20 +146,28 @@ fingerprint-based autotagging, set it to ``no``, like so:
     chroma:
         auto: no
 
-Submitting Fingerprints
------------------------
+User API Key
+~~~~~~~~~~~~
 
-You can help expand the Acoustid_ database by submitting fingerprints for the
-music in your collection. To do this, first `get an API key`_ from the Acoustid
-service. Just use an OpenID or MusicBrainz account to log in and you'll get a
-short token string. Then, add the key to your ``config.yaml`` as the value
-``apikey`` in a section called ``acoustid`` like so:
+From January 1, 2027, Acoustid only answers fingerprint lookups that include
+your own API key. `Get an API key`_ from the Acoustid service: just use an
+OpenID or MusicBrainz account to log in and you'll get a short token string.
+Then, add the key to your ``config.yaml`` as the value ``apikey`` in a section
+called ``acoustid`` like so:
 
 ::
 
     acoustid:
         apikey: AbCd1234
 
+The key is sent with every lookup and is also used for `Submitting
+Fingerprints`_. The plugin warns once per run if a lookup is made without it.
+
+Submitting Fingerprints
+-----------------------
+
+You can help expand the Acoustid_ database by submitting fingerprints for the
+music in your collection. To do this, first configure your `User API Key`_.
 Then, run ``beet submit``. (You can also provide a query to submit a subset of
 your library.) Use ``-l``/``--limit`` to cap the matched tracks before
 submitting. The command will use stored fingerprints if they're available;

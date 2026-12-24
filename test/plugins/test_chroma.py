@@ -105,6 +105,73 @@ class TestAcoustidMatch:
         assert "force_fpcalc" not in second_kwargs
 
 
+class TestLookupUserKey:
+    """AcoustID requires the user's API key on lookups from 2027 (#7196)."""
+
+    @pytest.fixture(autouse=True)
+    def _setup(self, config, monkeypatch):
+        monkeypatch.setattr(chroma, "_warned_missing_apikey", False)
+        monkeypatch.setattr(
+            acoustid,
+            "fingerprint_file",
+            lambda *_, **__: (30.5, b"FINGERPRINT"),
+        )
+        self.config = config
+        self.log = MagicMock()
+
+    def test_key_sent_with_old_pyacoustid(self, monkeypatch):
+        """pyacoustid without the `userkey` argument still sends the key."""
+
+        def lookup(apikey, fingerprint, duration, meta, timeout=None):
+            pytest.fail("lookup() would drop the user key")
+
+        request = MagicMock(return_value={"status": "ok", "results": []})
+        monkeypatch.setattr(acoustid, "lookup", lookup)
+        monkeypatch.setattr(acoustid, "_api_request", request)
+        self.config["acoustid"]["apikey"] = "my-key"
+
+        chroma.acoustid_match(self.log, b"/file")
+
+        (url, params, _), _ = request.call_args
+        assert url.endswith("/lookup")
+        assert params == {
+            "format": "json",
+            "client": chroma.API_KEY,
+            "user": "my-key",
+            "duration": 30,
+            "fingerprint": "FINGERPRINT",
+            "meta": "recordings releases",
+        }
+        self.log.warning.assert_not_called()
+
+    def test_key_sent_with_new_pyacoustid(self, monkeypatch):
+        keys = []
+
+        def lookup(
+            apikey, fingerprint, duration, meta, timeout=None, userkey=None
+        ):
+            keys.append(userkey)
+            return {"status": "ok", "results": []}
+
+        monkeypatch.setattr(acoustid, "lookup", lookup)
+        self.config["acoustid"]["apikey"] = "my-key"
+
+        chroma.acoustid_match(self.log, b"/file")
+
+        assert keys == ["my-key"]
+
+    def test_missing_key_warns_once_and_still_looks_up(self, monkeypatch):
+        lookup = MagicMock(return_value={"status": "ok", "results": []})
+        monkeypatch.setattr(acoustid, "lookup", lookup)
+
+        chroma.acoustid_match(self.log, b"/file1")
+        chroma.acoustid_match(self.log, b"/file2")
+
+        assert lookup.call_count == 2
+        self.log.warning.assert_called_once()
+        assert "acoustid.apikey" in self.log.warning.call_args.args[0]
+
+
 class TestFingerprintItem:
     """Tests for fingerprint_item() covering the force_fpcalc fix (#5171)."""
 
