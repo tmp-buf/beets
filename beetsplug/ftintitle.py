@@ -87,7 +87,16 @@ def _split_on_feat_token(
     # Keep any other text that shares the bracket with the credit.
     if inner := artist[opening + 1 : start].strip():
         before = f"{before} {artist[opening]}{inner}{artist[closing]}"
-    return f"{before} {after}".strip(), artist[end:closing].strip()
+    # Do not leave a space before punctuation that followed the bracket.
+    gap = "" if after.startswith((",", ";")) else " "
+    main, feat = f"{before}{gap}{after}".strip(), artist[end:closing].strip()
+
+    # Collect further credits too, or a second run would drop them because the
+    # title already has a credit by then.
+    rest = _split_on_feat_token(regex, main)
+    if rest and rest[1]:
+        main, feat = rest[0], f"{feat} & {rest[1]}"
+    return main, feat
 
 
 def split_on_feat(
@@ -380,12 +389,13 @@ class FtInTitlePlugin(plugins.BeetsPlugin):
 
         if artist_sort := metadata.get("artist_sort"):
             # Just strip the featured artist from the sort name. Generic
-            # separators only mark one if they did so in the artist field.
+            # separators only mark one if they did so in the artist field, and
+            # commas only if this is not an inverted name such as "Weeknd, The".
             artist_sort_no_feat, _ = split_on_feat(
                 artist_sort,
                 for_artist=not contains_feat(artist, self.custom_words),
                 custom_words=self.custom_words,
-                split_comma=False,
+                split_comma=artist_sort == artist,
             )
             metadata["artist_sort"] = artist_sort_no_feat
             changed |= artist_sort != artist_sort_no_feat
