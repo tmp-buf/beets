@@ -2409,6 +2409,72 @@ class ReimportTest(AutotagImportTestCase):
     def _item(self):
         return self.lib.items().get()
 
+    def _reimport_through_symlink(self, **config):
+        link = self.temp_path / "link"
+        link.symlink_to(self.lib_path, target_is_directory=True)
+        self.setup_importer(
+            import_dir=link, duplicate_action="remove", **config
+        )
+        self.importer.add_choice(importer.Action.APPLY)
+        # The library already holds the metadata which gets applied, so that
+        # the old entry matches the duplicate query.
+        for obj, values in (
+            (self._item(), {"artist": "the artist", "title": "full"}),
+            (
+                self._album(),
+                {"albumartist": "the artist", "album": "the album"},
+            ),
+        ):
+            obj.update(values)
+            obj.store()
+        with patch.object(
+            self.importer, "get_duplicate_action"
+        ) as get_duplicate_action:
+            self.importer.run()
+
+        get_duplicate_action.assert_not_called()
+        item = self._item()
+        assert len(self.lib.items()) == 1
+        assert item.baz == "qux"
+        assert self.lib.contains(item)
+        assert list(self.lib_path.rglob("*.mp3")) == [item.filepath]
+
+    @pytest.mark.skipif(not _common.HAVE_SYMLINK, reason="need symlinks")
+    def test_reimport_album_through_symlink(self):
+        self._reimport_through_symlink(move=True)
+        assert len(self.lib.albums()) == 1
+        assert self._album().foo == "bar"
+
+    @pytest.mark.skipif(not _common.HAVE_SYMLINK, reason="need symlinks")
+    def test_reimport_singleton_through_symlink(self):
+        item = self._item()
+        item.album_id = None
+        item.store()
+        self._reimport_through_symlink(singletons=True, copy=True)
+
+    @pytest.mark.skipif(not _common.HAVE_SYMLINK, reason="need symlinks")
+    def test_remove_old_keeps_incoming_file(self):
+        """A link to a library file is not the same entry, but its target
+        must survive."""
+        item = self._item()
+        item.update({"album_id": None, "artist": "a", "title": "t"})
+        item.store()
+        item.write()
+        source = self.temp_path / "source"
+        source.mkdir()
+        (source / "link.mp3").symlink_to(item.filepath)
+        self.setup_importer(
+            import_dir=source,
+            singletons=True,
+            autotag=False,
+            move=True,
+            duplicate_action="remove",
+        )
+        self.importer.run()
+
+        assert len(self.lib.items()) == 1
+        assert self._item().filepath.exists()
+
     def test_reimported_album_gets_new_metadata(self):
         self._setup_session()
         assert self._album().album == "\xe4lbum"
