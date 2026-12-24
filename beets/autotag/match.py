@@ -450,7 +450,7 @@ def _recommendation(
 
     # Basic distance thresholding.
     min_dist = results[0].distance
-    if min_dist < config["match"]["strong_rec_thresh"].as_number():
+    if min_dist <= config["match"]["strong_rec_thresh"].as_number():
         # Strong recommendation level.
         rec = Recommendation.strong
     elif min_dist <= config["match"]["medium_rec_thresh"].as_number():
