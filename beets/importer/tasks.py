@@ -173,6 +173,19 @@ def _resolve_parent(path: util.PathBytes) -> util.PathBytes:
     return os.path.join(os.path.realpath(dirname), basename)
 
 
+def _tagged_comp(item: library.Item) -> bool | None:
+    """Return the item's comp flag, or `None` if its file has no such tag.
+
+    A missing tag is `False` in the item itself, so ask the file.
+    """
+    if item.comp:
+        return True
+    try:
+        return mediafile.MediaFile(util.syspath(item.path)).comp
+    except mediafile.UnreadableFileError:
+        return None
+
+
 class BaseImportTask:
     """An abstract base class for importer tasks.
 
@@ -696,6 +709,13 @@ class ImportTask(BaseImportTask):
                 # VA.
                 changes["albumartist"] = config["va_name"].as_str()
                 changes["comp"] = True
+
+            # A comp flag that the files agree on beats the guess. Unset items
+            # only matter, and are only checked, when they may change it.
+            if changes["comp"] or any(i.comp for i in self.items):
+                tagged = {_tagged_comp(i) for i in self.items} - {None}
+                if len(tagged) == 1:
+                    changes["comp"] = tagged.pop()
 
         elif self.choice_flag in (Action.APPLY, Action.RETAG):
             # Applying autotagged metadata. Just get AA from the first
