@@ -373,9 +373,12 @@ The available options are:
 Last.fm API Key
 ~~~~~~~~~~~~~~~
 
-By default, the plugin uses beets's own Last.fm API key, which every beets
-installation shares. To use your own API key instead, set ``api_key`` in the
-top-level ``lastfm:`` section of your configuration file:
+Since December 1, 2026, Last.fm only answers genre lookups for API keys whose
+owner has a Pro subscription. By default, the plugin uses beets's own Last.fm
+API key, which every beets installation shares and which Last.fm currently
+rejects with a "Pro Required" error. To use the `API key`_ of your own Pro
+account instead, set ``api_key`` in the top-level ``lastfm:`` section of your
+configuration file:
 
 .. code-block:: yaml
 
@@ -383,6 +386,15 @@ top-level ``lastfm:`` section of your configuration file:
         api_key: your_api_key
 
 This is the same setting that the :doc:`lastimport` plugin uses.
+
+When a lookup fails, for example because of the API key or a network problem,
+the plugin prints a warning the first time an error occurs and leaves the genres
+of the affected album or track as they are, whatever the ``force``,
+``keep_existing`` and ``fallback`` options say. Note that ``cleanup_existing``
+with ``force: no`` does not look up existing genres on Last.fm, so it still
+filters them.
+
+.. _api key: https://www.last.fm/api/account/create
 
 Running Manually
 ----------------

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 import pylast
 
 from beets import plugins
+from beetsplug._utils.lastfm import describe_error
 
 from .utils import is_ignored, normalize_genre
 
@@ -29,6 +30,10 @@ PYLAST_EXCEPTIONS = (
     pylast.MalformedResponseError,
     pylast.NetworkError,
 )
+
+
+class LastFmLookupError(Exception):
+    """The lookup failed, so it is unknown whether there are any genres."""
 
 
 class LastFmClient:
@@ -61,6 +66,7 @@ class LastFmClient:
         self.ignore_patterns: IgnorePatternsByArtist = ignore_patterns
         self.alias_patterns: list[AliasPatternWithReplacement] = alias_patterns
         self.genre_cache: GenreCache = {}
+        self.reported_errors: set[str] = set()
         self.network = pylast.LastFMNetwork(
             api_key=api_key or plugins.LASTFM_KEY
         )
@@ -68,17 +74,35 @@ class LastFmClient:
     def fetch_genres(
         self, obj: pylast.Album | pylast.Artist | pylast.Track
     ) -> list[str]:
-        """Return genres for a pylast entity."""
+        """Return genres for a pylast entity.
+
+        Raise ``LastFmLookupError`` if Last.fm did not answer the question.
+        """
         try:
             res = obj.get_top_tags()
         except PYLAST_EXCEPTIONS as exc:
-            self.log.debug("last.fm error: {}", exc)
-            return []
+            message = describe_error(exc)
+            status = str(getattr(exc, "status", type(exc).__name__))
+            if status == str(pylast.STATUS_INVALID_PARAMS):
+                # Last.fm does not know this entity.
+                self.log.debug("last.fm: {}", message)
+                return []
+
+            # The same error most likely affects every lookup of this run.
+            if status in self.reported_errors:
+                self.log.debug("last.fm error: {}", message)
+            else:
+                self.reported_errors.add(status)
+                self.log.warning(
+                    "last.fm lookup failed, leaving genres unchanged: {}",
+                    message,
+                )
+            raise LastFmLookupError(message) from exc
         except Exception as exc:
             # Isolate bugs in pylast.
             self.log.debug("{}", traceback.format_exc())
             self.log.error("error in pylast library: {}", exc)
-            return []
+            raise LastFmLookupError(str(exc)) from exc
 
         # Filter by weight (optionally).
         if min_weight := self.min_weight:

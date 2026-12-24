@@ -5,6 +5,7 @@ from collections import defaultdict
 from unittest.mock import Mock, patch
 
 import confuse
+import pylast
 import pytest
 
 from beets import plugins
@@ -1470,3 +1471,72 @@ class TestLastfmApiKey(PluginTestHelper):
         assert client.fetch(kind, obj) == ["rock"]
 
         getattr(client.network, method_name).assert_called_once_with(*args)
+
+
+class TestLookupFailure(IOMixin, PluginTestHelper):
+    """Failed Last.fm lookups never change genres (#7195, #7262)."""
+
+    plugin = "lastgenre"
+
+    PRO_REQUIRED = pylast.WSError(None, "33", "Pro Required - no active Pro")
+
+    @pytest.fixture(autouse=True)
+    def _setup(self, monkeypatch):
+        self.monkeypatch = monkeypatch
+
+    def _run(self, error, **config):
+        """Process an album with distinct track genres and return them."""
+        self.monkeypatch.setattr(
+            pylast._Taggable, "get_top_tags", Mock(side_effect=error)
+        )
+        items = [
+            self.create_item(
+                title=title, album="Album", albumartist="Artist", genres=genres
+            )
+            for title, genres in (("One", ["Foo"]), ("Two", ["Bar"]))
+        ]
+        album = self.lib.add_album(items)
+        with self.configure_plugin(config):
+            self.lastgenre = lastgenre.LastGenrePlugin()
+            self.lastgenre._log = self.lastgenre.client.log = Mock()
+            self.lastgenre._process(album, write=False)
+
+        album.load()
+        return album.genres, [i.genres for i in album.items()]
+
+    @pytest.mark.parametrize("source", ["track", "album", "artist"])
+    @pytest.mark.parametrize("keep_existing", [True, False])
+    @pytest.mark.parametrize(
+        "error",
+        [
+            PRO_REQUIRED,
+            pylast.WSError(None, 503, "Connection to the API failed"),
+            pylast.NetworkError(None, OSError("offline")),
+            RuntimeError("pylast bug"),
+        ],
+    )
+    def test_genres_untouched(self, error, keep_existing, source):
+        assert self._run(
+            error,
+            force=True,
+            keep_existing=keep_existing,
+            source=source,
+            fallback="Fallback",
+        ) == (["Foo"], [["Foo"], ["Bar"]])
+
+    def test_unknown_entity_is_not_a_failure(self):
+        error = pylast.WSError(None, "6", "The artist could not be found")
+
+        assert self._run(error, force=True, fallback="Fallback") == (
+            ["Fallback"],
+            [["Fallback"], ["Fallback"]],
+        )
+        self.lastgenre._log.warning.assert_not_called()
+
+    def test_error_reported_once(self):
+        self._run(self.PRO_REQUIRED, force=True, source="track")
+
+        self.lastgenre._log.warning.assert_called_once()
+        message = self.lastgenre._log.warning.call_args.args[-1]
+        assert "Pro Required" in message
+        assert "lastfm.api_key" in message

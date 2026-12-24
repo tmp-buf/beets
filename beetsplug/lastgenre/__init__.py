@@ -26,7 +26,7 @@ from beets.library import Album, Item
 from beets.util import unique_list
 from beetsplug.lastgenre.utils import is_ignored, normalize_genre
 
-from .client import LastFmClient
+from .client import LastFmClient, LastFmLookupError
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -747,15 +747,22 @@ class LastGenrePlugin(plugins.BeetsPlugin):
 
     # Beets plugin hooks and CLI.
 
-    def _fetch_and_log_genre(self, obj: LibModel) -> None:
-        """Fetch genre and log it."""
+    def _fetch_and_log_genre(self, obj: LibModel) -> bool:
+        """Fetch genre and log it.
+
+        Return False, leaving the object untouched, if the lookup failed.
+        """
         self._log.info(str(obj))
-        obj.genres, label = self._get_genre(obj)
+        try:
+            obj.genres, label = self._get_genre(obj)
+        except LastFmLookupError:
+            return False
         self._log.debug("Resolved ({}): {}", label, obj.genres)
 
         # Printing during an import clutters the importer's prompt.
         if self._log.isEnabledFor(logging.INFO):
             ui.show_model_changes(obj, fields=["genres"], print_obj=False)
+        return True
 
     @singledispatchmethod
     def _process(self, obj: LibModel, write: bool) -> None:
@@ -765,19 +772,19 @@ class LastGenrePlugin(plugins.BeetsPlugin):
     @_process.register
     def _process_track(self, obj: Item, write: bool) -> None:
         """Process a single track/item."""
-        self._fetch_and_log_genre(obj)
-        if not self.config["pretend"]:
+        if self._fetch_and_log_genre(obj) and not self.config["pretend"]:
             obj.try_sync(write=write, move=False)
 
     @_process.register
     def _process_album(self, obj: Album, write: bool) -> None:
         """Process an entire album."""
-        self._fetch_and_log_genre(obj)
+        resolved = self._fetch_and_log_genre(obj)
         if "track" in self.sources:
             for item in obj.items():
                 self._process(item, write)
 
-        if not self.config["pretend"]:
+        # Syncing an unresolved album would copy its old genres to the tracks.
+        if resolved and not self.config["pretend"]:
             obj.try_sync(
                 write=write, move=False, inherit="track" not in self.sources
             )
