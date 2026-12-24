@@ -307,6 +307,18 @@ class TestEmbedartCli(PluginMixin, IOMixin, ImportHelper, FetchImageHelper):
         mediafile = MediaFile(item.filepath)
         assert not mediafile.images
 
+    def test_quality_used_when_art_is_set(self, monkeypatch):
+        """Honour quality when embedding on the art_set event (#5937)."""
+        self.config["embedart"].set({"maxwidth": 1, "quality": 42})
+        resize = MagicMock(side_effect=lambda _, path, **__: path)
+        monkeypatch.setattr(ArtResizer.shared, "resize", resize)
+        album = self.add_album_fixture()
+
+        album.set_art(os.fsencode(self.small_artpath))
+
+        assert MediaFile(album.items()[0].filepath).images
+        assert resize.call_args.kwargs["quality"] == 42
+
     @NEEDS_FFPROBE
     def test_clearart_on_import_disabled(self):
         file_path = self.create_mediafile_fixture(
