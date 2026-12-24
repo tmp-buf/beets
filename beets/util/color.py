@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 from functools import cache
 from typing import TYPE_CHECKING, Literal
 
@@ -151,11 +152,27 @@ def _colorize(color_name: ColorName, text: str) -> str:
     return f"{COLOR_ESCAPE}[{color_code}m{text}{RESET_COLOR}"
 
 
+def _color_enabled() -> bool:
+    """Tell whether output should be colored.
+
+    `ui.color` is a boolean or `auto`, which means only when standard output is
+    a terminal. The `NO_COLOR` environment variable always disables colors.
+    """
+    if "NO_COLOR" in os.environ:
+        return False
+
+    setting = config["ui"]["color"].get()
+    if setting == "auto":
+        return sys.stdout.isatty()
+
+    return bool(setting)
+
+
 def colorize(color_name: ColorName, text: StrPath) -> str:
     """Colorize text when color output is enabled."""
     text = os.fspath(text)
 
-    if config["ui"]["color"] and "NO_COLOR" not in os.environ:
+    if _color_enabled():
         return _colorize(color_name, text)
 
     return text

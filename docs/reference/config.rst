@@ -499,8 +499,16 @@ interface.
 color
 ~~~~~
 
-Either ``yes`` or ``no``; whether to use color in console output. Turn this off
-if your terminal doesn't support ANSI colors.
+Whether to use color in console output. One of:
+
+- ``auto``: use color only when the output goes to a terminal, and not when it
+  is piped to another program or redirected to a file.
+- ``yes``: always use color, for example to keep it in ``beet ls | less -R``.
+- ``no``: never use color. Choose this if your terminal doesn't support ANSI
+  colors.
+
+Setting the ``NO_COLOR`` environment variable turns color off regardless of this
+option. Defaults to ``auto``.
 
 .. _colors:
 
@@ -508,7 +516,7 @@ colors
 ~~~~~~
 
 The colors that are used throughout the user interface. These are only used if
-the ``color`` option is set to ``yes``. See the default configuration:
+the ``color`` option enables color. See the default configuration:
 
 .. code-block:: yaml
 
@@ -1352,7 +1360,7 @@ Here's an example file:
     plugins: bpd
     pluginpath: ~/beets/myplugins
     ui:
-        color: yes
+        color: auto
 
     paths:
         default: %first{$genres}/$albumartist/$album/$track $title
