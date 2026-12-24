@@ -161,7 +161,8 @@ called ``acoustid`` like so:
         apikey: AbCd1234
 
 The key is sent with every lookup and is also used for `Submitting
-Fingerprints`_. The plugin warns once per run if a lookup is made without it.
+Fingerprints`_. The plugin warns once per run if a lookup is made without it,
+or if Acoustid rejects a lookup, for example because the key is invalid.
 
 Submitting Fingerprints
 -----------------------
