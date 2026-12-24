@@ -92,14 +92,12 @@ plugins** for potential matches:
 - For **albums**, it calls :py:meth:`~MetadataSourcePlugin.candidates`.
 - For **singletons**, it calls :py:meth:`~MetadataSourcePlugin.item_candidates`.
 
-The results are combined and scored. By default, candidate ranking is handled
-automatically by the beets core, but you can customize weighting by overriding:
-
-- :py:meth:`~MetadataSourcePlugin.album_distance`
-- :py:meth:`~MetadataSourcePlugin.track_distance`
-
-This is optional, if not overridden, both methods return a constant distance of
-`0.5`.
+The results are combined and scored by the beets core. Any plugin (not only
+metadata sources) can add penalties to the score of a track by overriding
+``BeetsPlugin.track_penalties(item, info)`` to return a ``Distance``, or
+``None`` when it has nothing to add. Each penalty key needs a weight in
+``match.distance_weights``. A penalty of ``0.0`` pulls the candidate closer and
+``1.0`` pushes it away.
 
 ID-based lookups
 ----------------

@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 
     from confuse import Subview
 
-    from beets.autotag import AlbumInfo, TrackInfo
+    from beets.autotag import AlbumInfo, Distance, TrackInfo
     from beets.dbcore.db import FieldQueryType
     from beets.dbcore.types import Type
     from beets.importer import Action, ImportSession, ImportTask
@@ -287,6 +287,13 @@ class BeetsPlugin(metaclass=BeetsPluginMeta):
                         "'source_weight' configuration option",
                         "'data_source_mismatch_penalty'",
                     )
+
+    def track_penalties(self, item: Item, info: TrackInfo) -> Distance | None:
+        """Return extra penalties for matching `item` to `info`, or None.
+
+        Penalty keys need a weight in ``match.distance_weights``.
+        """
+        return None
 
     def commands(self) -> Sequence[Subcommand]:
         """Should return a list of beets.ui.Subcommand objects for
@@ -643,6 +650,16 @@ def load_plugins() -> None:
 
 def find_plugins() -> Iterable[BeetsPlugin]:
     return _instances
+
+
+def track_penalty_hooks() -> list[Callable[[Item, TrackInfo], Distance | None]]:
+    """Return `track_penalties` of the loaded plugins that override it."""
+    default = BeetsPlugin.track_penalties
+    return [
+        p.track_penalties
+        for p in find_plugins()
+        if type(p).track_penalties is not default
+    ]
 
 
 # Communication with plugins.
