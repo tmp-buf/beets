@@ -39,40 +39,67 @@ DEFAULT_BRACKET_KEYWORDS: tuple[str, ...] = (
 )
 
 
+# Text up to the first comma outside brackets, and the text after that comma.
+_TOP_LEVEL_COMMA = re.compile(
+    r"((?:[^(\[,]|\([^)]*\)|\[[^]]*\])*),(.*)", re.DOTALL
+)
+
+
+def _closing_bracket_index(text: str, opening: int) -> int | None:
+    """Return the index of the bracket closing the one at ``opening``."""
+    opener = text[opening]
+    closer = ")" if opener == "(" else "]"
+    depth = 0
+    for index in range(opening, len(text)):
+        if text[index] == opener:
+            depth += 1
+        elif text[index] == closer:
+            depth -= 1
+            if not depth:
+                return index
+    return None
+
+
 def _split_on_feat_token(
     regex: re.Pattern[str], artist: str
-) -> tuple[str, str] | None:
+) -> tuple[str, str | None] | None:
+    """Split on the first marker, taking only a bracketed credit's contents.
+
+    An artist whose credit bracket is never closed is returned unsplit.
+    """
     match = regex.search(artist)
     if not match:
         return None
 
-    left = artist[: match.start()].strip()
-    right = artist[match.end() :].strip()
-    opener = match.group(0)[0]
+    start, end = match.span()
+    # The marker either includes its opening bracket or follows an open one.
+    enclosing = re.search(r"[(\[][^)\]]*$", artist[: start + 1])
+    if not enclosing:
+        return artist[:start].strip(), artist[end:].strip()
 
-    if opener == "(":
-        closing = ")"
-    elif opener == "[":
-        closing = "]"
-    else:
-        closing = None
+    opening = enclosing.start()
+    closing = _closing_bracket_index(artist, opening)
+    if closing is None:
+        return artist.strip(), None
 
-    if closing:
-        if right.endswith(closing):
-            right = right[:-1].strip()
-        else:
-            left = f"{left} {opener}".strip()
-
-    return left, right
+    before, after = artist[:opening].strip(), artist[closing + 1 :].strip()
+    # Keep any other text that shares the bracket with the credit.
+    if inner := artist[opening + 1 : start].strip():
+        before = f"{before} {artist[opening]}{inner}{artist[closing]}"
+    return f"{before} {after}".strip(), artist[end:closing].strip()
 
 
 def split_on_feat(
-    artist: str, for_artist: bool = True, custom_words: list[str] | None = None
+    artist: str,
+    for_artist: bool = True,
+    custom_words: list[str] | None = None,
+    split_comma: bool = True,
 ) -> tuple[str, str | None]:
     """Given an artist string, split the "main" artist from any artist
     on the right-hand side of a string like "feat". Return the main
     artist, which is always a string, and the featuring artist, which
-    may be a string or None if none is present.
+    may be a string or None if none is present. Disable `split_comma` for
+    sort names, where a comma separates the parts of a single name.
     """
     # Try explicit featuring tokens first (ft, feat, featuring, etc.)
     # to avoid splitting on generic separators like "&" when both are present
@@ -86,9 +113,12 @@ def split_on_feat(
 
     # Try comma as separator
     # (e.g. "Alice, Bob & Charlie" where Bob and Charlie are featuring)
-    if for_artist and "," in artist:
-        comma_parts = artist.split(",", 1)
-        return comma_parts[0].strip(), comma_parts[1].strip()
+    if (
+        for_artist
+        and split_comma
+        and (comma_match := _TOP_LEVEL_COMMA.match(artist))
+    ):
+        return comma_match[1].strip(), comma_match[2].strip()
 
     # Fall back to all tokens including generic separators if no explicit match
     if for_artist:
@@ -113,6 +143,33 @@ def contains_feat(title: str, custom_words: list[str] | None = None) -> bool:
     )
 
 
+def credits_artist(
+    title: str, feat_part: str, custom_words: list[str] | None = None
+) -> bool:
+    """Determine whether a marker in the title is followed by any of the
+    featured artists, as opposed to being an ordinary word of the title.
+    """
+    marker = re.search(
+        plugins.feat_tokens(for_artist=False, custom_words=custom_words),
+        title,
+        flags=re.IGNORECASE,
+    )
+    if not marker:
+        return False
+
+    separator = rf"[,;]|{plugins.feat_tokens(custom_words=custom_words)}"
+    names = re.split(separator, feat_part, flags=re.IGNORECASE)
+    return any(
+        re.search(
+            rf"(?<!\w){re.escape(name)}(?!\w)",
+            title[marker.end() :],
+            flags=re.IGNORECASE,
+        )
+        for name in (n.strip(" ()[]") for n in names)
+        if name
+    )
+
+
 def find_feat_part(
     artist: str, albumartist: str | None, custom_words: list[str] | None = None
 ) -> str | None:
@@ -123,6 +180,9 @@ def find_feat_part(
     artist_part, feat_part = split_on_feat(artist, custom_words=custom_words)
     if albumartist and feat_part == albumartist and artist_part:
         return artist_part
+
+    if albumartist and feat_part and albumartist in artist_part:
+        return feat_part
 
     # Handle a wider variety of extraction cases if the album artist is
     # contained within the track artist.
@@ -303,17 +363,26 @@ class FtInTitlePlugin(plugins.BeetsPlugin):
             changed |= artist != track_artist
 
         if artist_sort := metadata.get("artist_sort"):
-            # Just strip the featured artist from the sort name.
+            # Just strip the featured artist from the sort name. Generic
+            # separators only mark one if they did so in the artist field.
             artist_sort_no_feat, _ = split_on_feat(
-                artist_sort, custom_words=self.custom_words
+                artist_sort,
+                for_artist=not contains_feat(artist, self.custom_words),
+                custom_words=self.custom_words,
+                split_comma=False,
             )
             metadata["artist_sort"] = artist_sort_no_feat
             changed |= artist_sort != artist_sort_no_feat
 
         # Only update the title if it does not already contain a featured
-        # artist and if we do not drop featuring information.
+        # artist and if we do not drop featuring information. Custom words may
+        # be ordinary title words, so they only count next to an artist name.
         title = metadata.get("title") or ""
-        if not self.drop_feat and not contains_feat(title, self.custom_words):
+        if not (
+            self.drop_feat
+            or contains_feat(title)
+            or credits_artist(title, feat_part, self.custom_words)
+        ):
             formatted = self.feat_format.format(feat_part)
             new_title = self.insert_ft_into_title(
                 title, formatted, self.bracket_keywords
@@ -351,6 +420,18 @@ class FtInTitlePlugin(plugins.BeetsPlugin):
         feat_part = find_feat_part(artist, albumartist, self.custom_words)
         if not feat_part:
             self._log.info("no featuring artists found")
+            return False
+
+        # What remains of "Alice (feat. Bob) & Carol" is "Alice & Carol". Do
+        # not split it again: Carol cannot be added next to Bob's credit.
+        title = item.get("title") or ""
+        if (
+            not self.drop_feat
+            and not contains_feat(artist, self.custom_words)
+            and contains_feat(title)
+            and not credits_artist(title, feat_part, self.custom_words)
+        ):
+            self._log.info("title already credits another featured artist")
             return False
 
         return self.update_metadata(item, feat_part)
