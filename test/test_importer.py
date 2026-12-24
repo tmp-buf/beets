@@ -1006,7 +1006,35 @@ class ImportCompilationTest(AutotagImportTestCase):
     def setUp(self):
         super().setUp()
         self.prepare_album_for_import(3)
+        # Actually remove the tag: setting it to `None` writes a "0".
+        for media in self.import_media:
+            del media.comp
+            media.save()
         self.setup_importer()
+
+    def _tag_comp(self, comp, albumartist):
+        for media, artist in zip(self.import_media, "ABC"):
+            media.artist = artist
+            media.albumartist = albumartist
+            media.comp = comp
+            media.save()
+        self.importer.add_choice(importer.Action.ASIS)
+        self.importer.run()
+
+    def test_asis_keeps_compilation_tag(self):
+        """A tagged album artist does not reset the comp flag (#4072)."""
+        self._tag_comp(True, "Album Artist")
+        album = self.lib.albums().get()
+        assert album.comp
+        assert album.albumartist == "Album Artist"
+        assert all(i.comp for i in self.lib.items())
+
+    def test_asis_keeps_non_compilation_tag(self):
+        """Differing artists do not override an explicit "0" (#4072)."""
+        self._tag_comp(False, None)
+        album = self.lib.albums().get()
+        assert not album.comp
+        assert album.albumartist == "Various Artists"
 
     def test_asis_homogenous_sets_albumartist(self):
         self.importer.add_choice(importer.Action.ASIS)
