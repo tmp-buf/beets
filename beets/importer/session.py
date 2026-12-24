@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import threading
 import time
 from contextlib import AbstractContextManager, nullcontext
 from typing import TYPE_CHECKING, Any
@@ -47,6 +48,7 @@ class ImportSession:
     _is_resuming: dict[bytes, bool]
     _merged_items: set[PathBytes]
     _merged_dirs: set[PathBytes]
+    _in_flight: set[ImportTask]
 
     def __init__(
         self,
@@ -75,6 +77,8 @@ class ImportSession:
         self._is_resuming = {}
         self._merged_items = set()
         self._merged_dirs = set()
+        self._in_flight = set()
+        self._in_flight_changed = threading.Condition()
 
         # Normalize the paths.
         self.paths = list(map(normpath, paths or []))
@@ -288,6 +292,36 @@ class ImportSession:
             for path in paths
         }
         self._merged_dirs.update(dirs)
+
+    def mark_in_flight(self, task: ImportTask) -> None:
+        """Note that `task` is in the library but not fully processed yet."""
+        with self._in_flight_changed:
+            self._in_flight.add(task)
+
+    def mark_done(self, task: ImportTask) -> None:
+        """Note that all stages have finished processing `task`."""
+        with self._in_flight_changed:
+            self._in_flight.discard(task)
+            self._in_flight_changed.notify_all()
+
+    def wait_for_in_flight(self) -> bool:
+        """Wait until all tasks added to the library are fully processed.
+
+        Later stages still move, tag and store the items of such tasks, so
+        their library entries must not be replaced or removed before that.
+        Return `False` if the import was aborted in the meantime.
+        """
+        thread = threading.current_thread()
+        if not isinstance(thread, pipeline.PipelineThread):
+            # A sequential pipeline finishes each task before the next one.
+            return True
+
+        with self._in_flight_changed:
+            while self._in_flight and not thread.abort_flag:
+                # An aborted pipeline never finishes its tasks and doesn't
+                # notify us, so check for that regularly.
+                self._in_flight_changed.wait(0.1)
+        return not thread.abort_flag
 
     def is_resuming(self, toppath: PathBytes) -> bool:
         """Return `True` if user wants to resume import of this path.
