@@ -183,6 +183,16 @@ class TestFetchartCli(IOMixin, PluginTestHelper):
         assert len(fa.sources) == 1
         assert isinstance(fa.sources[0], FileSystem)
 
+    def test_amazon_is_opt_in(self):
+        """Amazon blocks requests, but may still be configured (#5938)."""
+        assert "amazon" not in {s.ID for s in FetchArtPlugin().sources}
+
+        self.config["fetchart"]["sources"] = ["filesystem", "amazon"]
+        assert [s.ID for s in FetchArtPlugin().sources] == [
+            "filesystem",
+            "amazon",
+        ]
+
     def test_sources_is_an_asterisk(self):
         self.config["fetchart"].set({"sources": "*"})
         fa = FetchArtPlugin()

@@ -383,6 +383,16 @@ class TestCombined(UseThePlugin, FetchImageHelper, CAAData):
     AMAZON_URL_2 = f"https://images.amazon.com/images/P/{ASIN}.02.LZZZZZZZ.jpg"
     AAO_URL = f"https://www.albumart.org/index_detail.php?asin={ASIN}"
 
+    @pytest.fixture(autouse=True)
+    def setup_plugin(self, setup):
+        self.config["fetchart"]["sources"] = [
+            "filesystem",
+            "coverart",
+            "amazon",
+            "albumart",
+        ]
+        self.plugin = fetchart.FetchArtPlugin()
+
     def test_main_interface_returns_amazon_art(self, image_request_mock):
         image_request_mock.get(self.AMAZON_URL)
         album = Album(asin=self.ASIN)
