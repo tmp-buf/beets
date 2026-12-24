@@ -44,3 +44,12 @@ class WriteTest(IOMixin, BeetsTestCase):
         output = self.write_cmd()
 
         assert f"{old_title} -> new title" in output
+
+    def test_unknown_year_leaves_no_diff(self):
+        item = self.add_item_fixture()
+        item.update({"year": 0, "month": 5, "day": 3})
+        item.store()
+
+        self.write_cmd()
+
+        assert self.write_cmd() == ""

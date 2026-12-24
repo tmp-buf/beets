@@ -53,9 +53,13 @@ def write_items(
             log.error("error reading {.filepath}: {}", item, exc)
             continue
 
+        # Compare what would be written, which may differ from the database.
+        written_item = item.copy()
+        written_item.update(item._file_tag_overrides(item))
+
         # Check for and display changes.
         changed = ui.show_model_changes(
-            item, clean_item, library.Item._media_tag_fields, force
+            written_item, clean_item, library.Item._media_tag_fields, force
         )
         if (changed or force) and not pretend:
             # We use `try_sync` here to keep the mtime up to date in the
