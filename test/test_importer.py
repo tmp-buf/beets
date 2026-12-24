@@ -1751,9 +1751,10 @@ class TestImportDuplicateAlbumThreaded(PluginMixin, ImportHelper):
             f"expected single album dir, got {album_dirs}"
         )
 
-    def _run_with_slow_first_task(self, action, error=None):
-        """Import three one-track parts of one album, keeping the first
-        task busy in a plugin stage while the second resolves its duplicate.
+    def _run_with_slow_task(self, action, error=None, slow=1, last_action=None):
+        """Import three one-track parts of one album, keeping the task of track
+        `slow` busy in a plugin stage while the next part resolves its
+        duplicate. The last part may use a different action.
         """
         # An unrelated album in between, so that SQLite does not reuse the ids
         # of removed rows and thereby hide that they are gone.
@@ -1775,11 +1776,15 @@ class TestImportDuplicateAlbumThreaded(PluginMixin, ImportHelper):
         get_action = self.importer.get_duplicate_action
 
         def get_duplicate_action(task, found):
-            resolving.set()
+            track = task.items[0].track
+            if track > slow:
+                resolving.set()
+            if last_action and track == 4:
+                return last_action
             return get_action(task, found)
 
         def slow_stage(session, task):
-            if task.items[0].track == 1:
+            if task.items[0].track == slow:
                 assert resolving.wait(10)
                 # Leave time for an unsynchronized importer to go on.
                 time.sleep(0.3)
@@ -1797,7 +1802,7 @@ class TestImportDuplicateAlbumThreaded(PluginMixin, ImportHelper):
         """An album may not be merged away while an earlier task still
         processes it (#4944).
         """
-        self._run_with_slow_first_task("merge")
+        self._run_with_slow_task("merge")
 
         (album,) = self.lib.albums("album:Split")
         items = sorted(album.items(), key=lambda i: i.track)
@@ -1816,7 +1821,7 @@ class TestImportDuplicateAlbumThreaded(PluginMixin, ImportHelper):
     def test_failing_in_flight_task_stops_waiting_merge(self):
         """The merge must neither wait forever nor hide the actual error."""
         with pytest.raises(RuntimeError, match="stage failed"):
-            self._run_with_slow_first_task(
+            self._run_with_slow_task(
                 "merge", error=RuntimeError("stage failed")
             )
 
@@ -1843,12 +1848,25 @@ class TestImportDuplicateAlbumThreaded(PluginMixin, ImportHelper):
 
     def test_remove_waits_for_in_flight_task(self):
         """Each part replaces the previous one; the last survives (#4944)."""
-        self._run_with_slow_first_task("remove")
+        self._run_with_slow_task("remove")
 
         (album,) = self.lib.albums("album:Split")
         (item,) = album.items()
         assert item.title == "Tag Track 4"
         assert item.filepath.exists()
+
+    def test_in_flight_removal_spares_kept_duplicate(self):
+        """An earlier task that has yet to remove its duplicates must not
+        remove those that the user decided to keep afterwards.
+        """
+        self._run_with_slow_task(
+            "remove", slow=3, last_action=importer.DuplicateAction.KEEP
+        )
+
+        items = list(self.lib.items("album:Split"))
+        assert {i.title for i in items} == {"Tag Track 3", "Tag Track 4"}
+        for item in items:
+            assert item.filepath.exists()
 
 
 def item_candidates_mock(*args, **kwargs):
