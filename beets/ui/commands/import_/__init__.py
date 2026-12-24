@@ -11,7 +11,7 @@ from beets.util import displayable_path, normpath, syspath
 
 if TYPE_CHECKING:
     import optparse
-    from collections.abc import Iterator
+    from collections.abc import Iterable, Iterator
 
     from beets.library import Library
     from beets.ui import SubcommandsOptionParser
@@ -104,10 +104,13 @@ def parse_logfiles(logfiles: list[str]) -> Iterator[str]:
 
 
 def import_files(
-    lib: Library, paths: list[bytes], query: list[str] | None
+    lib: Library,
+    paths: list[bytes],
+    query: list[str] | None,
+    retry_paths: Iterable[bytes] = (),
 ) -> None:
     """Import the files in the given list of paths or matching the
-    query.
+    query. Incremental imports don't leave out `retry_paths`.
     """
     # Check parameter consistency.
     if config["import"]["quiet"] and config["import"]["timid"]:
@@ -133,6 +136,7 @@ def import_files(
     from .session import TerminalImportSession
 
     session = TerminalImportSession(lib, loghandler, paths, query)
+    session.retry_paths.update(map(normpath, retry_paths))
     session.run()
 
     # Emit event.
@@ -147,6 +151,7 @@ def import_func(lib: Library, opts: ImportCLIOpts, args: list[str]) -> None:
     if opts.copy:
         config["import"]["move"] = False
 
+    retry: list[str] = []
     if opts.library:
         query = args
         byte_paths = []
@@ -200,7 +205,7 @@ def import_func(lib: Library, opts: ImportCLIOpts, args: list[str]) -> None:
         if not byte_paths:
             raise UserError("none of the paths are importable")
 
-    import_files(lib, byte_paths, query)
+    import_files(lib, byte_paths, query, [os.fsencode(p) for p in retry])
 
 
 def _store_dict(

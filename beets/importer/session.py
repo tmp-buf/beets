@@ -52,6 +52,8 @@ class ImportSession:
     _in_flight: set[ImportTask]
     # Source paths of the items that `incremental_skip_later` will retry.
     skipped_items: set[PathBytes]
+    # Top-level paths to import even if the incremental history has them.
+    retry_paths: set[PathBytes]
 
     def __init__(
         self,
@@ -83,6 +85,7 @@ class ImportSession:
         self._imported_items = set()
         self._in_flight = set()
         self.skipped_items = set()
+        self.retry_paths = set()
         self._in_flight_changed = threading.Condition()
 
         # Normalize the paths.
@@ -268,7 +271,9 @@ class ImportSession:
             if all(state.progress_has_element(toppath, p) for p in paths):
                 return True
         return bool(
-            self.config["incremental"] and tuple(paths) in self.history_dirs
+            self.config["incremental"]
+            and toppath not in self.retry_paths
+            and tuple(paths) in self.history_dirs
         )
 
     _history_dirs = None
