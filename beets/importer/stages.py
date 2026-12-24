@@ -414,7 +414,11 @@ def _apply_choice(session: ImportSession, task: ImportTask) -> None:
     # because then the ``ImportTask`` won't have an `album` for which
     # it can set the fields.
     if config["import"]["set_fields"]:
-        task.set_fields(session.lib)
+        # Library tracks that were pulled in by a merge keep their values.
+        merged = session.merged_paths(task)
+        task.set_fields(
+            session.lib, merged, set_album=session.all_imported(merged)
+        )
 
 
 def _resolve_duplicates(session: ImportSession, task: ImportTask) -> None:

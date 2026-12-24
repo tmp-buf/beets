@@ -26,7 +26,7 @@ from .actions import Action, DuplicateAction
 from .state import ImportState
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Collection, Iterable, Mapping, Sequence
     from pathlib import Path
 
     from beets.autotag import Recommendation, TrackMatch
@@ -523,11 +523,19 @@ class ImportTask(BaseImportTask):
             # only belong to one album, so leave it untouched rather than
             # arbitrarily choosing between two candidates.
 
-    def set_fields(self, lib: library.Library) -> None:
+    def set_fields(
+        self,
+        lib: library.Library,
+        merged: Collection[util.PathBytes] = (),
+        set_album: bool = True,
+    ) -> None:
         """Sets the fields given at CLI or configuration to the specified
         values, for both the album and all its items.
+
+        Items at the `merged` library paths were not newly imported and are
+        left alone, as is the album unless `set_album` is true.
         """
-        items = self.imported_items()
+        items = [i for i in self.imported_items() if i.path not in merged]
         for field, view in config["import"]["set_fields"].items():
             value = str(view.get())
             log.debug(
@@ -536,13 +544,14 @@ class ImportTask(BaseImportTask):
                 value,
                 util.displayable_path(self.paths),
             )
-            self.album.set_parse(field, format(self.album, value))
+            if set_album:
+                self.album.set_parse(field, format(self.album, value))
             for item in items:
                 item.set_parse(field, format(item, value))
         with lib.transaction():
             for item in items:
                 item.store()
-            self.album.store()
+            self.album.store(inherit=not merged)
 
     def finalize(self, session: ImportSession) -> None:
         """Save progress, clean up files, and emit plugin event."""
@@ -1075,10 +1084,17 @@ class SingletonImportTask(ImportTask):
     def reload(self) -> None:
         self.item.load()
 
-    def set_fields(self, lib: library.Library) -> None:
+    def set_fields(
+        self,
+        lib: library.Library,
+        merged: Collection[util.PathBytes] = (),
+        set_album: bool = True,
+    ) -> None:
         """Sets the fields given at CLI or configuration to the specified
         values, for the singleton item.
         """
+        if self.item.path in merged:
+            return
         for field, view in config["import"]["set_fields"].items():
             value = str(view.get())
             log.debug(

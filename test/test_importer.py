@@ -1521,6 +1521,49 @@ class TestImportDuplicateAlbum(PluginMixin, ImportHelper):
         assert album.art_filepath.exists()
         assert album.art_filepath.parent == album.filepath
 
+    def test_merge_sets_fields_on_new_tracks_only(self):
+        """Merged-in library tracks keep their own values (#5077)."""
+        album = self.lib.albums().get()
+        self._prepare_duplicate_import_file(album)
+        self.config["import"]["autotag"] = False
+        self.config["import"]["duplicate_action"] = "merge"
+        self.config["import"]["set_fields"] = {
+            "title": "set title",
+            "comments": "set comment",
+            "collection": "set collection",
+        }
+
+        self.importer.run()
+
+        old, new = sorted(
+            self.lib.items(), key=lambda i: i.title == "set title"
+        )
+        assert new.title == "set title"
+        assert new.comments == "set comment"
+        assert new.collection == "set collection"
+        assert old.title == "t\xeftle 0"
+        assert old.comments != "set comment"
+        assert old.get("collection") is None
+
+    def test_merge_of_new_albums_sets_fields_on_album(self):
+        """Parts merged within one import all get the fields."""
+        for item in self.lib.items():
+            item.remove()
+        self._prepare_duplicate_import_file(Mock(albumartist="x", album="y"))
+        second = self.import_path / "second"
+        shutil.copytree(self.import_path / "album", second)
+        self.config["import"]["autotag"] = False
+        self.config["import"]["duplicate_action"] = "merge"
+        self.config["import"]["set_fields"] = {"genres": "Set Genre"}
+
+        self.importer.run()
+
+        (album,) = self.lib.albums()
+        assert album.genres == ["Set Genre"]
+        for item in album.items():
+            assert item.genres == ["Set Genre"]
+        assert len(album.items()) == 2
+
     def test_import_asis_skips_already_merged_task(self):
         self.config["import"]["autotag"] = False
         self.config["import"]["copy"] = False
