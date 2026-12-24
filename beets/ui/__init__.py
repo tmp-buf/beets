@@ -515,6 +515,7 @@ class CommonOptionsParser(optparse.OptionParser):
         # this serves both as an indicator that we offer the feature AND allows
         # us to check whether it has been specified on the CLI - bypassing the
         # fact that arguments may be in any order
+        self._pending_format: str | None = None
 
     def add_album_option(
         self, flags: Sequence[str] = ("-a", "--album")
@@ -556,20 +557,23 @@ class CommonOptionsParser(optparse.OptionParser):
 
         if target:
             config[target._format_config_key].set(value)
+        elif self._album_flags:
+            # The album flag may come later, even in the same group (`-pa`), so
+            # the target is only known once everything is parsed.
+            self._pending_format = value
         else:
-            if self._album_flags:
-                if parser.values.album:  # type: ignore[union-attr]
-                    target = library.Album
-                else:
-                    # the option is either missing either not parsed yet
-                    if self._album_flags & set(parser.rargs or []):
-                        target = library.Album
-                    else:
-                        target = library.Item
-                config[target._format_config_key].set(value)
-            else:
-                config[library.Item._format_config_key].set(value)
-                config[library.Album._format_config_key].set(value)
+            config[library.Item._format_config_key].set(value)
+            config[library.Album._format_config_key].set(value)
+
+    def check_values(
+        self, values: optparse.Values, args: list[str]
+    ) -> tuple[optparse.Values, list[str]]:
+        """Apply the format to items or albums after parsing all options."""
+        if self._pending_format is not None:
+            target = library.Album if values.album else library.Item
+            config[target._format_config_key].set(self._pending_format)
+            self._pending_format = None
+        return super().check_values(values, args)
 
     def add_path_option(self, flags: Sequence[str] = ("-p", "--path")) -> None:
         """Add a -p/--path option to display the path instead of the default
@@ -589,6 +593,9 @@ class CommonOptionsParser(optparse.OptionParser):
             callback_kwargs={"fmt": "$path", "store_true": True},
             help="print paths for matched items or albums",
         )
+        # Callback options get a type by default (see `ALWAYS_TYPED_ACTIONS`),
+        # which makes optparse take the rest of `-pa` as the value of `-p`.
+        path.type = None
         self.add_option(path)
 
     def add_format_option(

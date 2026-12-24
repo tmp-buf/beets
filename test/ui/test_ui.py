@@ -333,6 +333,13 @@ class CommonOptionsParserCliTest(IOMixin, BeetsTestCase):
         output = self.run_with_output("ls", "-a", "-p")
         assert output == f"{self.lib_path / 'xxx'}\n"
 
+    def test_path_option_grouped_with_album(self):
+        """Reproduce https://github.com/beetbox/beets/issues/3857."""
+        for flag in ("-ap", "-pa"):
+            with self.subTest(flag=flag):
+                output = self.run_with_output("ls", flag)
+                assert output == f"{self.lib_path / 'xxx'}\n"
+
     def test_format_option(self):
         output = self.run_with_output("ls", "-f", "$artist")
         assert output == "the artist\n"
@@ -410,6 +417,22 @@ class TestCommonOptionsParser:
         )
 
         assert config["format_item"].as_str() == "$path"
+        assert config["format_album"].as_str() == "$path"
+
+    @pytest.mark.parametrize("flags", ["-apF", "-paF", "-Fpa", "-pFa"])
+    def test_path_option_in_group(self, config, flags):
+        parser = ui.CommonOptionsParser()
+        parser.add_all_common_options()
+        parser.add_option("-F", dest="full", action="store_true")
+        config["format_item"].set("$item")
+
+        options, args = parser.parse_args([flags])
+
+        assert options.album
+        assert options.path
+        assert options.full
+        assert args == []
+        assert config["format_item"].as_str() == "$item"
         assert config["format_album"].as_str() == "$path"
 
     def test_format_option(self, config):
