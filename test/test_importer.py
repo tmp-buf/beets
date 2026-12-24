@@ -638,6 +638,16 @@ class ImportTracksTest(AutotagImportTestCase):
         assert self.lib.items().get().title == "Applied Track 1"
         assert not self.lib.albums()
 
+    def test_incremental_records_directory(self):
+        self.config["import"]["incremental"] = True
+        self.importer.add_choice(importer.Action.TRACKS)
+
+        self.importer.run()
+
+        assert (
+            os.fsencode(self.import_path / "album"),
+        ) in ImportState().taghistory
+
     def test_apply_tracks_adds_singleton_path(self):
         self.importer.add_choice(importer.Action.TRACKS)
         self.importer.add_choice(importer.Action.APPLY)
@@ -1234,11 +1244,33 @@ class GroupAlbumsImportTest(AutotagImportTestCase):
         albums = {album.album for album in self.lib.albums()}
         assert albums == {"Album B", "Tag Album"}
 
+    def _run_split_import(self, last_choice, **config):
+        """Import a directory with two albums and return the history."""
+        self.config["import"].set(config)
+        self.import_media[0].album = "Album B"
+        self.import_media[0].save()
+        self.importer._choices[-1:] = [last_choice]
+        self.importer.run()
+        return ImportState().taghistory
+
+    def test_incremental_records_directory(self):
+        history = self._run_split_import(importer.Action.ASIS, incremental=True)
+        assert (os.fsencode(self.import_path / "album"),) in history
+
+    def test_incremental_skip_later_keeps_directory(self):
+        """A directory with a skipped group must be offered again."""
+        history = self._run_split_import(
+            importer.Action.SKIP, incremental=True, incremental_skip_later=True
+        )
+        assert len(self.lib.albums()) == 1
+        assert (os.fsencode(self.import_path / "album"),) not in history
+
 
 class GlobalGroupAlbumsImportTest(GroupAlbumsImportTest):
     def setUp(self):
         super().setUp()
-        self.importer.clear_choices()
+        # No choice needed for the grouping itself.
+        self.importer._choices.pop(0)
         self.importer.default_choice = importer.Action.ASIS
         self.config["import"]["group_albums"] = True
 
