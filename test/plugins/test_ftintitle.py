@@ -430,6 +430,7 @@ class TestFtInTitlePluginFunctional(PluginTestHelper):
         "artist, title, expected_artist, expected_title",
         [
             ("Alice (feat. Bob) & Carol", "Song", "Alice & Carol", "Song feat. Bob"),
+            ("Alice [feat. Bob] (with Carol)", "Song", "Alice", "Song feat. Bob & Carol"),
             ("Alice (with Bob", "Song", "Alice (with Bob", "Song"),
             ("Alice feat. Bob", "Come With Me", "Alice", "Come With Me feat. Bob"),
             ("Alice feat. Bob & Carol", "Song (with Bob and Carol)", "Alice", "Song (with Bob and Carol)"),
@@ -455,6 +456,7 @@ class TestFtInTitlePluginFunctional(PluginTestHelper):
             ("The Weeknd feat. X", "Weeknd, The feat. X", "Weeknd, The"),
             ("The Weeknd & X", "Weeknd, The & X", "Weeknd, The"),
             ("Alice & Bob feat. X", "Alice & Bob", "Alice & Bob"),
+            ("The Weeknd, X & Y", "The Weeknd, X & Y", "The Weeknd"),
         ],
     )
     def test_artist_sort_keeps_main_artist(self, artist, artist_sort, expected):
@@ -515,6 +517,8 @@ def test_find_feat_part(
         ("Alice (ft. Bob)", ("Alice", "Bob")),
         ("Alice [& Bob]", ("Alice", "Bob")),
         ("Alice (ft. Bob) & Carol", ("Alice & Carol", "Bob")),
+        ("Alice (ft. Bob), Carol", ("Alice, Carol", "Bob")),
+        ("Alice (ft. Bob) feat. Carol", ("Alice", "Bob & Carol")),
         ("Alice(ft. Bob)", ("Alice", "Bob")),
         ("Alice (ft. Bob (UK))", ("Alice", "Bob (UK)")),
         ("Alice (Live ft. Bob)", ("Alice (Live)", "Bob")),
