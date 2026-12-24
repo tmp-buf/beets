@@ -408,6 +408,23 @@ class SmartPlaylistCLITest(PlaylistDirMixin, IOMixin, PluginTestCase):
                 self.playlist_dir / name
             ).read_bytes() == self.item.path + b"\n"
 
+    def test_auto_update_with_empty_album(self):
+        """Album fields which need items do not break adding or removing."""
+        self.config["smartplaylist"]["playlists"].set(
+            [
+                {"name": "path.m3u", "album_query": "path:/other"},
+                {"name": "total.m3u", "album_query": "albumtotal:99"},
+            ]
+        )
+        self.unload_plugins()
+        self.load_plugins()
+
+        self.add_album_fixture()
+        self.run_command("remove", "-f", "-a")
+
+        assert not self.lib.albums()
+        assert [i.id for i in self.lib.items()] == [self.item.id]
+
     def test_splupdate_unknown_playlist_error_is_sorted_and_quoted(self):
         self.config["smartplaylist"]["playlists"].set(
             [
