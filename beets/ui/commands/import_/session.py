@@ -10,6 +10,7 @@ from collections import Counter
 from contextlib import AbstractContextManager, contextmanager
 from itertools import chain
 from typing import TYPE_CHECKING, Any, Literal
+from weakref import WeakKeyDictionary
 
 from beets import config, importer, logging, plugins, ui
 from beets.autotag import (
@@ -118,6 +119,10 @@ class TerminalImportSession(importer.ImportSession):
         self.status = StatusLine()
         self.tally: Counter[str] = Counter()
         self.skipped_paths: list[str] = []
+        # Weak, so that finished tasks are not kept in memory.
+        self._counted_as: WeakKeyDictionary[ImportTask, str] = (
+            WeakKeyDictionary()
+        )
         self.done = 0
         self.total: int | None = None
 
@@ -164,18 +169,20 @@ class TerminalImportSession(importer.ImportSession):
 
     def log_choice(self, task: ImportTask, duplicate: bool = False) -> None:
         super().log_choice(task, duplicate)
-        applied = task.choice_flag in (
-            importer.Action.APPLY,
-            importer.Action.RETAG,
-        )
         if duplicate:
             self.tally["duplicates"] += 1
-            if task.skip:
-                self.tally["imported" if applied else "as-is"] -= 1
-        elif applied:
-            self.tally["imported"] += 1
-        elif task.choice_flag is importer.Action.ASIS:
-            self.tally["as-is"] += 1
+            # Skipping replaces the choice, so undo what was counted for it.
+            counted = self._counted_as.pop(task, None)
+            if task.skip and counted:
+                self.tally[counted] -= 1
+        elif task.choice_flag in (
+            importer.Action.APPLY,
+            importer.Action.RETAG,
+            importer.Action.ASIS,
+        ):
+            asis = task.choice_flag is importer.Action.ASIS
+            self._counted_as[task] = "as-is" if asis else "imported"
+            self.tally[self._counted_as[task]] += 1
         if task.skip:
             self.tally["skipped"] += 1
             self.skipped_paths.append(displayable_path(task.paths, "; "))
