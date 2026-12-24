@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 import mediafile
 import mutagen
+from mutagen.mp4 import MP4
 
 from beets import config, ui, util
 from beets.plugins import BeetsPlugin
@@ -124,6 +125,11 @@ class ScrubPlugin(BeetsPlugin):
                 self._log.error("could not open file to scrub: {}", exc)
                 return
             images = mf.images
+            # MP4 files may hold covers (BMP, GIF) which MediaFile can read but
+            # refuses to write, so keep them verbatim.
+            covers = (
+                mf.mgfile.get("covr") if isinstance(mf.mgfile, MP4) else None
+            )
 
         # Remove all tags.
         self._scrub(item.path)
@@ -138,10 +144,34 @@ class ScrubPlugin(BeetsPlugin):
                     mf = mediafile.MediaFile(
                         util.syspath(item.path), config["id3v23"].get(bool)
                     )
-                    mf.images = images
+                    if covers:
+                        mf.mgfile["covr"] = covers
+                    else:
+                        self._set_images(mf, images, item)
                     mf.save()
                 except mediafile.UnreadableFileError as exc:
                     self._log.error("could not write tags: {}", exc)
+
+    def _set_images(
+        self, mf: mediafile.MediaFile, images: list[mediafile.Image], item: Item
+    ) -> None:
+        """Set `images` on the file, skipping those its format rejects."""
+        restorable = []
+        for image in images:
+            try:
+                mf.images = [image]
+            # Vorbis and ASF serializers fail with the latter when the image
+            # type is unknown.
+            except (ValueError, AttributeError) as exc:
+                self._log.warning(
+                    "could not restore {} art to {.filepath}: {}",
+                    image.mime_type or "unknown type",
+                    item,
+                    exc,
+                )
+            else:
+                restorable.append(image)
+        mf.images = restorable
 
     def import_task_files(
         self, session: ImportSession, task: ImportTask
