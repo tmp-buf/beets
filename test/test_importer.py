@@ -1399,6 +1399,23 @@ class TestImportDuplicateAlbum(PluginMixin, ImportHelper):
         item = self.lib.items().get()
         assert item.title == "new title"
 
+    def test_remove_duplicate_album_without_file_operation(self, caplog):
+        """Old files stay on disk if beets does not manage any files."""
+        album = self.lib.albums().get()
+        album.set_art(bytes(_common.RSRC / "abbey.jpg"))
+        album.store()
+        old_item = album.items().get()
+
+        self.config["import"]["copy"] = False
+        self.config["import"]["duplicate_action"] = "remove"
+        with caplog.at_level("INFO", logger="beets"):
+            self.importer.run()
+
+        assert [i.title for i in self.lib.items()] == ["new title"]
+        assert old_item.filepath.exists()
+        assert album.art_filepath.exists()
+        assert f"on disk: {old_item.filepath}" in caplog.text
+
     def test_remove_duplicate_album_deletes_art(self):
         album = self.lib.albums().get()
         art_source = _common.RSRC / "abbey.jpg"
@@ -1611,6 +1628,16 @@ class TestImportDuplicateSingleton(ImportHelper):
         assert len(self.lib.items()) == 1
         item = self.lib.items().get()
         assert item.mb_trackid == "new trackid"
+
+    def test_remove_duplicate_without_file_operation(self):
+        old_item = self.lib.items().get()
+
+        self.config["import"]["copy"] = False
+        self.config["import"]["duplicate_action"] = "remove"
+        self.importer.run()
+
+        assert [i.mb_trackid for i in self.lib.items()] == ["new trackid"]
+        assert old_item.filepath.exists()
 
     def test_keep_duplicate(self):
         assert len(self.lib.items()) == 1
