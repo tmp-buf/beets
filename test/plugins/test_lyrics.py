@@ -524,6 +524,31 @@ class TestGoogleLyrics(LyricsBackendTest):
             caplog.text
         )
 
+    @pytest.mark.parametrize("status_code", [301, 302, 307])
+    def test_redirect_is_not_lyrics(
+        self, backend, requests_mock, monkeypatch, status_code
+    ):
+        """Skip results which redirect, e.g. to a captcha (#6956)."""
+        monkeypatch.setattr(backend, "ignored_domains", set())
+        title = "Artist - Title Lyrics"
+        links = ["https://blocked.com/a", "https://good.com/a"]
+        requests_mock.get(
+            lyrics.Google.SEARCH_URL,
+            json={"items": [{"title": title, "link": li} for li in links]},
+        )
+        requests_mock.get(
+            links[0],
+            status_code=status_code,
+            headers={"Location": "https://blocked.com/captcha"},
+            text="<html><h1>302 Found</h1></html>",
+        )
+        requests_mock.get(links[1], text="<html><p>Real lyrics</p></html>")
+
+        result = backend.fetch("Artist", "Title", "", 0)
+
+        assert result.full_text == "Real lyrics"
+        assert backend.ignored_domains == {"blocked.com"}
+
     def test_mocked_source_ok(self, backend, lyrics_html):
         """Test that lyrics of the mocked page are correctly scraped"""
         result = backend.scrape(lyrics_html).lower()
