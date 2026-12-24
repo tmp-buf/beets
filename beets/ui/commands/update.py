@@ -151,10 +151,12 @@ def update_items(
             if not (first_item := album.items().get()):
                 continue
 
-            # Update album structure to reflect an item in it.
+            # Update album structure to reflect an item in it. The items already
+            # hold what was read from their own files, so the album must not
+            # push the first item's values back onto them.
             for key in library.Album.item_keys:
                 album[key] = first_item[key]
-            album.store(fields=album_fields)
+            album.store(fields=album_fields, inherit=False)
 
             # Move album art (and any inconsistent items).
             if move and lib.contains(first_item):
@@ -167,7 +169,7 @@ def update_items(
                         item.move(store=False, with_album=False)
                         item.store(fields=item_fields)
                     album.move(store=False)
-                    album.store(fields=album_fields)
+                    album.store(fields=album_fields, inherit=False)
                 except FilesystemError as exc:
                     log.error("error moving album {}: {}", album, exc)
 

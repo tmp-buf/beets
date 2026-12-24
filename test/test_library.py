@@ -1304,6 +1304,20 @@ class TestAlbumInfo(PytestItemHelper):
         assert ai.album == item_in_album.album
         assert ai.year == item_in_album.year
 
+    def test_items_sorted_by_disc_and_track(self):
+        """Reproduce https://github.com/beetbox/beets/issues/1497."""
+        items = [
+            _common.item(self.lib, artist=artist, disc=disc, track=track)
+            for artist, disc, track in (("a", 2, 1), ("b", 1, 10), ("c", 1, 2))
+        ]
+        album = self.lib.add_album(items)
+
+        assert [(i.disc, i.track) for i in album.items()] == [
+            (1, 2),
+            (1, 10),
+            (2, 1),
+        ]
+
     def test_albuminfo_stores_art(self, item_in_album):
         ai = self.lib.get_album(item_in_album)
         ai.artpath = os.fsdecode(np("/my/great/art"))
