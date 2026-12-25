@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from beets import ui
 from beets.util.id_extractors import extract_release_id
+from beetsplug._utils import lookup_cache
 
 if TYPE_CHECKING:
     import optparse
@@ -382,6 +383,9 @@ def make_command(plugin: MusicBrainzPlugin) -> ui.Subcommand:
     )
 
     def func(lib: Library, opts: optparse.Values, args: list[str]) -> None:
+        # Votes change often: never answer from a cached response, or an
+        # earlier "no genres" result would stick for the cache lifetime.
+        lookup_cache.refresh_reads()
         cfg = plugin.config
         limit = opts.max if opts.max is not None else cfg["genres_max"].get(int)
         min_votes = (
