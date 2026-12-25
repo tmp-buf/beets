@@ -24,6 +24,12 @@ New features
   attribute on import (never written to files). When a stored length that
   likely came from the matched source is about to be replaced by the audio's,
   it is kept there.
+- :ref:`import-cmd`: Add ``--in-place`` to add music to the library without
+  changing any file: no move, copy, write, lookup or art handling whatever the
+  configuration says. Missing tags are filled in the database only from file and
+  folder names, cover files are recorded where they are, and items and albums
+  get ``unverified: yes`` until a metadata source matches them (``beet import
+  -L``, ``beet mbsync``). See :ref:`import-in-place`.
 - :doc:`plugins/autobpm`: Add ``min_bpm`` and ``max_bpm`` options (and
   ``-m``/``--min-bpm`` and ``-M``/``--max-bpm`` flags) to restrict the detected
   BPM to a range, which helps against wrong detections such as syncopated

@@ -885,7 +885,7 @@ class ImportTask(BaseImportTask):
             new_obj: library.LibModel,
             existing_fields: Mapping[str, Any],
             overwrite_keys: list[str],
-        ) -> Mapping[str, Any]:
+        ) -> dict[str, Any]:
             """Some flexible attributes should be overwritten (rather than
             preserved) on reimports; Copies existing_fields, logs and removes
             entries that should not be preserved and returns a dict containing
@@ -912,6 +912,10 @@ class ImportTask(BaseImportTask):
                     del existing_fields[key]
             return existing_fields
 
+        # A match from a metadata source ends the "unverified" state that an
+        # in-place import gave the old entries.
+        matched = self.choice_flag in (Action.APPLY, Action.RETAG)
+
         if self.is_album:
             replaced_album = self.replaced_albums.get(self.album.path)
             if not replaced_album and len(self.replaced_albums) == 1:
@@ -928,6 +932,8 @@ class ImportTask(BaseImportTask):
                     replaced_album._values_flex,
                     REIMPORT_FRESH_FIELDS_ALBUM,
                 )
+                if matched:
+                    album_fields.pop("unverified", None)
                 self.album.added = replaced_album.added
                 self.album.update(album_fields)
                 self.album.artpath = replaced_album.artpath
@@ -957,6 +963,8 @@ class ImportTask(BaseImportTask):
                 item_fields = _reduce_and_log(
                     item, dup_item._values_flex, REIMPORT_FRESH_FIELDS_ITEM
                 )
+                if matched:
+                    item_fields.pop("unverified", None)
                 item.update(item_fields)
                 log.debug(
                     "Reimported item {0.id}. Preserving flexible attributes {1}. "
