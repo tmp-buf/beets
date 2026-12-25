@@ -350,6 +350,17 @@ class ListTest(SkippedTestBase):
         assert "No skipped" in self.run_with_output("skipped")
         assert self.entries() == []
 
+    def test_entries_that_fail_to_score_are_kept(self):
+        # A failing plugin or setting must not empty the store.
+        self.quiet_import(_make_album(self.root, "a"))
+        with patch.object(
+            skipstore.SkipEntry, "rescore", side_effect=RuntimeError("boom")
+        ):
+            out = self.run_with_output("skipped")
+        assert "No skipped" in out
+        assert len(self.entries()) == 1
+        assert "1 skipped" in self.run_with_output("skipped")
+
     def test_path_arguments_filter(self):
         a, b = _make_album(self.root, "a"), _make_album(self.root, "b")
         self.quiet_import(a, b)
