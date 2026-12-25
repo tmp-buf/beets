@@ -98,32 +98,41 @@ def _same_release(a: Item, b: Item) -> bool:
     )
 
 
-def verdict(items: Sequence[Item]) -> tuple[bool, str]:
-    """Judge a group: return whether it looks redundant, and why."""
+# Kinds of verdict. Editions (a deluxe next to the standard release) are
+# neither clearly redundant nor clearly legitimate: the user decides.
+REDUNDANT = "redundant"
+EDITIONS = "editions"
+LEGITIMATE = "legitimate"
+
+
+def verdict(items: Sequence[Item]) -> tuple[str, str]:
+    """Judge a group: return its kind (`REDUNDANT`, `EDITIONS` or
+    `LEGITIMATE`) and why.
+    """
     for a, b in combinations(items, 2):
         if os.path.dirname(a.path) == os.path.dirname(b.path):
-            return True, "same folder"
+            return REDUNDANT, "same folder"
         if _same_release(a, b):
-            return True, "same release twice"
+            return REDUNDANT, "same release twice"
 
     types = {(i.albumtype or "").lower() for i in items} - {""}
     if any(
         i.get("comp") or "compilation" in (i.get("albumtypes") or [])
         for i in items
     ):
-        return False, "same recording on a compilation"
+        return LEGITIMATE, "same recording on a compilation"
     if len(types) > 1:
         names = [
             "an EP" if t == "ep" else f"{'an' if t[0] in 'aeiou' else 'a'} {t}"
             for t in sorted(types)
         ]
-        return False, f"same recording on {' and '.join(names)}"
+        return LEGITIMATE, f"same recording on {' and '.join(names)}"
     groups = {i.mb_releasegroupid for i in items if i.mb_releasegroupid}
     if len(groups) > 1:
-        return False, "same recording in different release groups"
+        return LEGITIMATE, "same recording in different release groups"
     if len(groups) == 1 and all(i.mb_releasegroupid for i in items):
-        return True, "editions of the same release group"
-    return False, "appears on different albums"
+        return EDITIONS, "different releases of the same release group"
+    return LEGITIMATE, "appears on different albums"
 
 
 def _cells(item: Item) -> list[str]:
@@ -250,17 +259,17 @@ class Review:
         for group in groups:
             ordered = sort_group(group)
             sig = signature(ordered, self.keys)
-            redundant, reason = verdict(ordered)
+            kind, reason = verdict(ordered)
             if is_kept(ordered, sig):
                 self.stats["hidden (kept earlier)"] += 1
-            elif self.only_redundant and not redundant:
-                self.stats["hidden (legitimate)"] += 1
+            elif self.only_redundant and kind != REDUNDANT:
+                self.stats[f"hidden ({kind})"] += 1
             else:
-                todo.append((ordered, sig, redundant, reason))
+                todo.append((ordered, sig, kind, reason))
 
         try:
-            for n, (items, sig, redundant, reason) in enumerate(todo, 1):
-                self.show(n, len(todo), items, redundant, reason)
+            for n, (items, sig, kind, reason) in enumerate(todo, 1):
+                self.show(n, len(todo), items, kind, reason)
                 if self.interactive and not self.ask(items, sig):
                     break
         except KeyboardInterrupt:
@@ -274,7 +283,7 @@ class Review:
         n: int,
         total: int,
         items: Sequence[Item],
-        redundant: bool,
+        kind: str,
         reason: str,
     ) -> None:
         first = items[0]
@@ -282,8 +291,12 @@ class Review:
             f"\n[{n}/{total}] {first.artist} - {first.title}"
             f" ({len(items)} copies)"
         )
-        if redundant:
+        if kind == REDUNDANT:
             ui.print_(ui.colorize("text_warning", f"Looks redundant: {reason}"))
+        elif kind == EDITIONS:
+            ui.print_(
+                ui.colorize("text_highlight", f"Different editions: {reason}")
+            )
         else:
             ui.print_(
                 ui.colorize("text_success", f"Looks legitimate: {reason}")

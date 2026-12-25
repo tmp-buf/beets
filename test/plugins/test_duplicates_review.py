@@ -116,35 +116,49 @@ class TestReview(PluginMixin, TestHelper, IOMixin):
     def test_verdict_same_folder_and_release(self):
         a = self.track("Alb", own_album=False)
         b = self.track("Alb", own_album=False)
-        redundant, reason = dupreview.verdict([a, b])
-        assert redundant
+        kind, reason = dupreview.verdict([a, b])
+        assert kind == dupreview.REDUNDANT
         assert reason == "same folder"
         b.path = os.path.join(os.fsencode(self.temp_path), b"other", b"x.mp3")
-        assert dupreview.verdict([a, b]) == (True, "same release twice")
+        assert dupreview.verdict([a, b]) == (
+            dupreview.REDUNDANT,
+            "same release twice",
+        )
 
     def test_verdict_compilation_and_release_groups(self):
         a = self.track("A", albumtype="album", mb_releasegroupid="g1")
         b = self.track("B", albumtype="album", mb_releasegroupid="g1")
         assert dupreview.verdict([a, b]) == (
-            True,
-            "editions of the same release group",
+            dupreview.EDITIONS,
+            "different releases of the same release group",
         )
         b.mb_releasegroupid = "g2"
-        assert not dupreview.verdict([a, b])[0]
+        assert dupreview.verdict([a, b])[0] == dupreview.LEGITIMATE
         b.comp = True
         assert dupreview.verdict([a, b]) == (
-            False,
+            dupreview.LEGITIMATE,
             "same recording on a compilation",
         )
 
-    def test_only_redundant_hides_legitimate(self):
+    def test_editions_are_their_own_verdict(self):
+        self.track("X", trackid=TRACK2, mb_releasegroupid="g")
+        self.track("Y", trackid=TRACK2, mb_releasegroupid="g")
+        out = self.run_with_output("duplicates", "-R")
+        assert "Different editions: " in out
+        assert "Looks redundant" not in out
+
+    def test_only_redundant_hides_legitimate_and_editions(self):
         self.pair()
         self.track("X", trackid=TRACK2, mb_releasegroupid="g")
         self.track("Y", trackid=TRACK2, mb_releasegroupid="g")
+        self.track("Same", trackid="3", own_album=False)
+        self.track("Same", trackid="3", own_album=False)
         out = self.run_with_output("duplicates", "-R", "--only-redundant")
         assert "[1/1]" in out
-        assert "editions of the same release group" in out
+        assert "Looks redundant: same folder" in out
+        assert "Different editions" not in out
         assert "1 hidden (legitimate)" in out
+        assert "1 hidden (editions)" in out
 
     # Actions.
 

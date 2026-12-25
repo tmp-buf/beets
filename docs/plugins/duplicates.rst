@@ -57,9 +57,11 @@ highlighted, the copy with the best quality (lossless first, then bit depth,
 sample rate and bitrate) is marked with ``*``, and copies whose file is missing
 are marked with ``!`` and are never the best one. The group is also judged:
 
-- *Looks redundant*: the copies are in the same folder, on the same release (the
-  same MusicBrainz album ID, or the same album and album artist), or on releases
-  of the same release group (for example a deluxe edition).
+- *Looks redundant*: the copies are in the same folder or on the same release
+  (the same MusicBrainz album ID, or the same album and album artist).
+- *Different editions*: the copies are on different releases of the same release
+  group, for example a deluxe edition next to the standard one. Keeping both is
+  often right, so these groups are not called redundant.
 - *Looks legitimate*: the recording is on a compilation, on different release
   types (single, EP, album), or on different release groups.
 
@@ -79,7 +81,8 @@ to confirm with ``y`` (the default is no). The last copy is never removed: at le
 one track must stay, and if the files of all the kept tracks are missing nothing is
 removed. If removing tracks leaves an album incomplete, or empty, a warning says so.
 
-``--only-redundant`` hides the groups that look legitimate. When the input or the
+``--only-redundant`` hides the groups that look legitimate and the different
+editions. When the input or the
 output is not a terminal, the groups are only listed, with nothing prompted or
 changed. ``--review`` cannot be combined with ``--album``, ``--count``,
 ``--delete``, ``--remove``, ``--move``, ``--copy``, ``--merge`` or ``--tag``.
