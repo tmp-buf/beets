@@ -72,3 +72,8 @@ Configuration
 
 ``length_threshold`` (seconds, default 10) can be overridden with
 ``--length-threshold``.
+
+If a difference is fine, for example because of a hidden track, set the matched
+length to the file's own length and the ``lengths`` check stops reporting it::
+
+    beet modify -W -M id:123 matched_length=37:18
