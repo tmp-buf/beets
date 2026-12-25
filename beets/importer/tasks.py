@@ -1632,10 +1632,12 @@ class ImportTaskFactory:
 
         # Check if the file has an extension,
         # Add an extension if there isn't one.
-        if os.path.isfile(path):
+        # A session that only looks things up must not create files.
+        fix_files = not self.session.lookup_only
+        if fix_files and os.path.isfile(path):
             path = extension.fix_extension(path, logger=log)
 
-        if config["import"]["remux_mp3_in_wav"].get(bool):
+        if fix_files and config["import"]["remux_mp3_in_wav"].get(bool):
             mp3_path = remux_mpeglayer3_wav(path)
             if mp3_path:
                 log.info(

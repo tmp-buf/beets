@@ -198,10 +198,14 @@ class SkippedImportSession(TerminalImportSession):
         loghandler: Any,
         views: list[View],
         accept: float | None = None,
+        lookup_only: bool = False,
     ) -> None:
         super().__init__(lib, loghandler, [], None)
         self.views = views
         self.accept = accept
+        # Reading files must not add extensions or remux them: nothing is
+        # imported.
+        self.lookup_only = lookup_only
         self.injectable = {
             v.entry.key: v.entry
             for v in views
@@ -424,7 +428,7 @@ def do_scan(lib: Library, store: SkipStore, paths: list[bytes]) -> None:
 
     config["import"]["incremental"] = False
     config["import"]["singletons"] = False
-    session = SkippedImportSession(lib, None, [])
+    session = SkippedImportSession(lib, None, [], lookup_only=True)
     session.set_config(config["import"])
     done = 0
     try:
@@ -471,7 +475,7 @@ def do_refresh(
         ui.print_("No skipped albums to refresh.")
         return
     config["import"]["incremental"] = False
-    session = SkippedImportSession(lib, None, [])
+    session = SkippedImportSession(lib, None, [], lookup_only=True)
     session.set_config(config["import"])
     done = 0
     try:

@@ -633,6 +633,19 @@ class ScanTest(SkippedTestBase):
         assert "[1/1]" in out
         assert "Nothing to scan" in self.run_with_output("skipped", "--scan")
 
+    def test_scan_creates_no_files(self):
+        # Reading an album for import adds missing extensions; a lookup must
+        # not do that to the user's folders.
+        a = _make_album(self.root, "a")
+        os.rename(a / "track_1.mp3", a / "track_1")
+        self.write_log(f"skip {a}")
+        with patch(
+            "beets.importer.tasks.extension.fix_extension",
+            side_effect=AssertionError,
+        ):
+            self.run_command("skipped", "--scan")
+        assert sorted(os.listdir(a)) == ["track_1", "track_2.mp3"]
+
     def test_scan_needs_a_log(self):
         self.config["import"]["log"] = None
         with pytest.raises(UserError):
