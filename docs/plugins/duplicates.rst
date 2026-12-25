@@ -35,6 +35,54 @@ duplicates or just the duplicates themselves via command-line switches
     -p, --path            print paths for matched items or albums
     -t TAG, --tag=TAG     tag matched items with 'k=v' attribute
     -r, --remove          remove items from library
+    -R, --review          review duplicate tracks one group at a time
+    --only-redundant      with --review, only show groups that look redundant
+
+Reviewing duplicates
+--------------------
+
+::
+
+    beet duplicates --review [--only-redundant] [-k KEY ...] [QUERY]
+
+Walks through the groups of duplicate tracks one at a time. Without ``-k`` the
+tracks of a group share a ``mb_trackid`` (the same recording), so a track that is
+on a single and on an album is a group, too. ``-k``, ``--strict`` and
+``--checksum`` select the groups as usual, and a ``QUERY`` limits the tracks that
+are considered.
+
+For every group an aligned table shows album, year, format, bitrate, sample rate
+and bit depth, length, size and path. Values that differ between the copies are
+highlighted, the copy with the best quality (lossless first, then bit depth,
+sample rate and bitrate) is marked with ``*``, and copies whose file is missing
+are marked with ``!`` and are never the best one. The group is also judged:
+
+- *Looks redundant*: the copies are in the same folder, on the same release (the
+  same MusicBrainz album ID, or the same album and album artist), or on releases
+  of the same release group (for example a deluxe edition).
+- *Looks legitimate*: the recording is on a compilation, on different release
+  types (single, EP, album), or on different release groups.
+
+The prompt offers these actions, and the default (``K``) never changes anything:
+
+- ``K`` Keep all: the group is remembered and not shown again, unless a track
+  joins or leaves it. This is stored as the flexible attribute ``dup_kept`` on
+  the tracks of the group.
+- ``R`` Remove others: you pick the copies to keep (default: the best one), the
+  other tracks are removed from the library and their files stay on disk.
+- ``D`` Delete others: the same, but the files of the other tracks are deleted,
+  and folders that become empty are pruned.
+- ``S`` Skip, ``Q`` Quit.
+
+Before ``R`` or ``D`` act, the files to keep and to remove are listed and you have
+to confirm with ``y`` (the default is no). The last copy is never removed: at least
+one track must stay, and if the files of all the kept tracks are missing nothing is
+removed. If removing tracks leaves an album incomplete, or empty, a warning says so.
+
+``--only-redundant`` hides the groups that look legitimate. When the input or the
+output is not a terminal, the groups are only listed, with nothing prompted or
+changed. ``--review`` cannot be combined with ``--album``, ``--count``,
+``--delete``, ``--remove``, ``--move``, ``--copy``, ``--merge`` or ``--tag``.
 
 Configuration
 -------------

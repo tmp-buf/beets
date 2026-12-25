@@ -52,6 +52,10 @@ New features
   missing genres of albums and singletons already in the library from
   MusicBrainz, ordered by votes, with ``genres_max`` and ``genres_min_votes``
   options. No API key is needed. See :ref:`mbgenres-cmd`.
+- :doc:`plugins/duplicates`: Add ``--review`` (``-R``) to go through groups of
+  duplicate tracks interactively with a quality comparison table, a verdict
+  whether the copies look legitimate or redundant, and safe keep, remove and
+  delete actions. ``--only-redundant`` hides the legitimate groups.
 
 Bug fixes
 ~~~~~~~~~

@@ -52,6 +52,8 @@ class DuplicatesPlugin(BeetsPlugin):
                 "strict": False,
                 "tag": "",
                 "remove": False,
+                "review": False,
+                "only_redundant": False,
             }
         )
 
@@ -137,6 +139,20 @@ class DuplicatesPlugin(BeetsPlugin):
             action="store_true",
             help="remove items from library",
         )
+        self._command.parser.add_option(
+            "-R",
+            "--review",
+            dest="review",
+            action="store_true",
+            help="review duplicate tracks one group at a time "
+            "(default key: mb_trackid)",
+        )
+        self._command.parser.add_option(
+            "--only-redundant",
+            dest="only_redundant",
+            action="store_true",
+            help="with --review, only show groups that look redundant",
+        )
         self._command.parser.add_all_common_options()
         self._command.parser.add_limit_option()
 
@@ -145,7 +161,9 @@ class DuplicatesPlugin(BeetsPlugin):
             self.config.set_args(opts)
             keys = self.config["keys"].as_str_seq()
 
-            if self.config["album"].get(bool):
+            if self.config["review"].get(bool):
+                self._review(lib, lib.items(args, limit=opts.limit), keys)
+            elif self.config["album"].get(bool):
                 self._run_command(
                     lib.albums(args, limit=opts.limit),
                     keys or ["mb_albumid"],
@@ -162,6 +180,45 @@ class DuplicatesPlugin(BeetsPlugin):
 
         self._command.func = _dup
         return [self._command]
+
+    def _review(
+        self, lib: Library, items: Sequence[Item], keys: list[str]
+    ) -> None:
+        """Interactively review groups of duplicate tracks."""
+        from ._utils.dupreview import Review
+
+        conflicting = [
+            name
+            for name in (
+                "album",
+                "copy",
+                "count",
+                "delete",
+                "merge",
+                "move",
+                "remove",
+                "tag",
+            )
+            if self.config[name].get()
+        ]
+        if conflicting:
+            raise UserError(
+                f"{PLUGIN}: --review cannot be combined with "
+                + ", ".join(f"--{n}" for n in conflicting)
+            )
+        keys = keys or ["mb_trackid"]
+        if checksum := self.config["checksum"].get(str):
+            keys = [self._checksum(i, checksum)[0] for i in items][:1] or keys
+        groups = [
+            g
+            for g in self._group_by(
+                items, keys, self.config["strict"].get(bool)
+            ).values()
+            if len(g) > 1
+        ]
+        Review(
+            lib, keys, only_redundant=self.config["only_redundant"].get(bool)
+        ).run(groups)
 
     def _run_command(
         self,
