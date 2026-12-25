@@ -31,7 +31,7 @@ from beets.dbcore.query import AndQuery, MatchQuery, PathQuery
 from .tasks import ArchiveImportTask, albums_in_dir
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Callable, Iterable, Sequence
 
     from beets.util import PathBytes
 
@@ -368,13 +368,16 @@ def import_in_place(
     pretend: bool = False,
     singletons: bool = False,
     flat: bool = False,
+    progress: Callable[[str], None] | None = None,
 ) -> InPlaceResult:
     """Add the music found in `paths` to `lib` where it is.
 
     Files that the library knows are skipped, so running this again only adds
-    new files. No file is changed.
+    new files. No file is changed. `progress` is called with a short text
+    about what is going on, as a big collection takes a while.
     """
     result = InPlaceResult()
+    note = progress or (lambda _: None)
     seen: set[tuple[str, str]] = set()
     db_writes = not pretend
 
@@ -386,6 +389,7 @@ def import_in_place(
                 util.displayable_path(top),
             )
             continue
+        note(f"Looking for music in {util.displayable_path(top)}")
         groups = _groups(top, flat)
         group_dirs = [
             os.path.commonpath([os.path.dirname(p) for p in ps]) if ps else b""
@@ -397,7 +401,13 @@ def import_in_place(
             a for g in group_dirs for a in _ancestors(os.path.dirname(g))
         }
 
-        for (dirs, files), folder in zip(groups, group_dirs, strict=True):
+        for n, ((dirs, files), folder) in enumerate(
+            zip(groups, group_dirs, strict=True), 1
+        ):
+            note(
+                f"Reading [{n}/{len(groups)}] "
+                f"{util.displayable_path(os.path.basename(folder))}"
+            )
             items: list[library.Item] = []
             known: list[library.Item] = []
             for path in files:
