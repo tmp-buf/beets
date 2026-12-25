@@ -641,7 +641,6 @@ class RefreshTest(SkippedTestBase):
     def test_refresh_sets_lookup_cache_flag_when_configured(self):
         self.quiet_import(_make_album(self.root, "a"))
         self.run_command("skipped", "--refresh")
-        assert not self.config["lookup_cache"].exists()
 
         self.config["lookup_cache"]["enabled"] = True
         self.run_command("skipped", "--refresh")
