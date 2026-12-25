@@ -224,6 +224,18 @@ class RecordTest(SkippedTestBase):
         assert len(self.lib.items()) == 2
         assert self.entries() == []
 
+    def test_forgetting_imported_files_does_not_parse_payloads(self):
+        # It runs for every imported task: with a big store, parsing every
+        # saved candidate each time made imports an order of magnitude slower.
+        a, b = _make_album(self.root, "a"), _make_album(self.root, "b")
+        self.quiet_import(a)
+        with patch.object(
+            skipstore.SkipEntry, "from_json", side_effect=AssertionError
+        ):
+            self.quiet_import(b, fallback="asis", extra=["-I"])
+            assert self.store.delete_overlapping([os.fsencode(a)]) == 1
+        assert self.entries() == []
+
     def test_corrupt_store_never_breaks_an_import(self):
         album = _make_album(self.root, "a")
         with open(self.store.path, "wb") as f:

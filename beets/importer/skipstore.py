@@ -471,12 +471,19 @@ class SkipStore:
         paths = list(paths)
         if not paths or not self.exists():
             return 0
-        entries, _ = self.load()
-        return self.delete(
-            e.key
-            for e in entries
-            if any(overlaps(p, q) for p in e.paths for q in paths)
-        )
+        # The key names the paths, so no payload needs to be parsed: this runs
+        # for every imported task and the payloads are large.
+        with _lock, closing(self._connect()) as conn:
+            keys = [k for (k,) in conn.execute("SELECT key FROM skips")]
+        doomed = []
+        for key in keys:
+            try:
+                saved = [_dec_path(p) for p in json.loads(key)[1]]
+            except (ValueError, IndexError, TypeError):
+                continue
+            if any(overlaps(p, q) for p in saved for q in paths):
+                doomed.append(key)
+        return self.delete(doomed)
 
 
 # ------------------------------- Importer hooks ------------------------------ #
