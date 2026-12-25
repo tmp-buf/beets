@@ -149,6 +149,10 @@ Optional command flags:
 
     beet import --set genres="Alternative Rock" --set mood="emotional"
 
+- ``--refresh`` ignores the :ref:`lookup cache <lookup-cache>` for this run:
+  metadata is fetched from the sources again (and stored fresh). Equivalent to
+  ``lookup_cache.refresh: yes``.
+
 .. _py7zr: https://pypi.org/project/py7zr/
 
 .. _rarfile: https://pypi.org/project/rarfile/
@@ -478,6 +482,25 @@ The ``-e`` (``--exact``) option reads the exact sizes of each file (but is
 slower). The exact mode also outputs the exact duration in seconds.
 
 Use ``-l``/``--limit`` to cap the matched items before calculating statistics.
+
+.. _cache-cmd:
+
+cache
+~~~~~
+
+::
+
+    beet cache [--clear [-y] [-p]] [--clear-expired [-p]]
+
+Show or reset the :ref:`lookup cache <lookup-cache>`. Without options it prints
+the file location, the configured lifetimes, the number of entries per source
+(MusicBrainz, Discogs, Deezer) and kind, how many are expired, and the size.
+
+* ``--clear`` deletes the whole cache file, also when it is corrupt. It shows
+  what it would delete and asks first; ``-y`` skips the question. Without a
+  terminal (a pipe or cron job) it only prints and needs ``-y``. ``-p``
+  (``--pretend``) only prints.
+* ``--clear-expired`` deletes only entries past their lifetime.
 
 .. _fields-cmd:
 

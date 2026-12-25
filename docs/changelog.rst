@@ -29,6 +29,13 @@ New features
   BPM to a range, which helps against wrong detections such as syncopated
   breakbeats.
 
+- :ref:`lookup-cache`: Responses from MusicBrainz, Discogs and Deezer are now
+  kept in a persistent ``lookup_cache.db`` in the config directory (lookups 30
+  days, searches 7, empty results 1; configurable under ``lookup_cache``), so
+  retries do not refetch known data. Use ``beet import --refresh`` to bypass it
+  and :ref:`beet cache <cache-cmd>` to inspect or clear it. ``mbsync`` and
+  similar update commands always fetch fresh data.
+
 Bug fixes
 ~~~~~~~~~
 
