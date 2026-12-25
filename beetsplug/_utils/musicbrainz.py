@@ -35,6 +35,7 @@ from urllib3.util.retry import Retry
 
 from beets import config, logging, plugins
 
+from . import lookup_cache
 from .requests import BeetsHTTPError, RequestHandler, TimeoutAndRetrySession
 
 if TYPE_CHECKING:
@@ -691,6 +692,24 @@ class MusicBrainzAPI(RequestHandler):
         init=False, default_factory=threading.Lock, repr=False
     )
     _CACHE_MAXSIZE: ClassVar[int] = 256
+    #: Whether responses may go to the persistent lookup cache. Subclasses
+    #: that send credentials must turn this off.
+    PERSISTENT_CACHE: ClassVar[bool] = True
+    _CACHEABLE_ENTITIES: ClassVar[frozenset[str]] = frozenset(
+        {
+            "area",
+            "artist",
+            "event",
+            "instrument",
+            "label",
+            "place",
+            "recording",
+            "release",
+            "release-group",
+            "series",
+            "work",
+        }
+    )
 
     def __post_init__(self) -> None:
         mb_config = config["musicbrainz"]
@@ -732,9 +751,48 @@ class MusicBrainzAPI(RequestHandler):
         kwargs["params"]["fmt"] = "json"
         return super().request(*args, **kwargs)
 
+    def _persistent_cache_kind(
+        self, url: str, kwargs: dict[str, Any]
+    ) -> str | None:
+        """Return the persistent cache kind for a request, or None to skip it.
+
+        Only plain public lookups, browses and searches are cached: no
+        authentication, no collections (which are private), no write methods.
+        """
+        if not self.PERSISTENT_CACHE or set(kwargs) - {"params"}:
+            return None
+        prefix = f"{self.api_root}/"
+        if not url.startswith(prefix):
+            return None
+        parts = url[len(prefix) :].split("/")
+        if parts[0] not in self._CACHEABLE_ENTITIES or len(parts) > 2:
+            return None
+        if "collection" in (kwargs.get("params") or {}):
+            return None
+        return lookup_cache.LOOKUP if len(parts) == 2 else lookup_cache.SEARCH
+
     def get_json(self, *args, **kwargs) -> JSONDict:
-        """Fetch JSON data from MusicBrainz and normalize its field names."""
-        return self._normalize_data(super().get_json(*args, **kwargs))
+        """Fetch JSON data from MusicBrainz and normalize its field names.
+
+        Public responses come from (and go to) the persistent lookup cache,
+        which is consulted before the rate limiter.
+        """
+        url = args[0] if args else kwargs.get("url", "")
+        kind = (
+            self._persistent_cache_kind(url, kwargs)
+            if len(args) <= 1 and "url" not in kwargs
+            else None
+        )
+        # Compute the key parameters now: `request` adds `fmt` to the dict.
+        params = dict(kwargs.get("params") or {})
+        data = lookup_cache.cached_json(
+            "musicbrainz",
+            url,
+            params,
+            lambda: RequestHandler.get_json(self, *args, **kwargs),
+            kind,
+        )
+        return self._normalize_data(data)
 
     def _get_resource(
         self, resource: str, includes: list[str] | None = None, **kwargs

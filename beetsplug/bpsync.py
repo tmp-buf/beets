@@ -9,6 +9,7 @@ from beets.autotag import AlbumMatch, Distance, TrackMatch
 from beets.plugins import BeetsPlugin, apply_item_changes
 from beets.util.deprecation import deprecate_for_user
 
+from ._utils import lookup_cache
 from .beatport import BeatportPlugin
 
 if TYPE_CHECKING:
@@ -69,6 +70,7 @@ class BPSyncPlugin(BeetsPlugin):
         return [cmd]
 
     def func(self, lib: Library, opts: BPSyncCLIOpts, args: list[str]) -> None:
+        lookup_cache.refresh_reads()
         """Command handler for the bpsync function."""
         move = ui.should_move(opts.move)
         pretend = opts.pretend

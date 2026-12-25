@@ -16,6 +16,8 @@ from beets.exceptions import UserError
 from beets.importer.tasks import SINGLE_ARTIST_THRESH
 from beets.metadata_plugins import IDResponse, SearchApiMetadataSourcePlugin
 
+from ._utils import lookup_cache
+
 VARIOUS_ARTISTS_ID = 5080
 
 if TYPE_CHECKING:
@@ -46,6 +48,28 @@ class DeezerPlugin(SearchApiMetadataSourcePlugin[IDResponse]):
     @cached_property
     def _session(self) -> requests.Session:
         return requests.Session()
+
+    def _get_json(
+        self, url: str, params: dict[str, str] | None = None
+    ) -> JSONDict:
+        """GET a Deezer URL and return its JSON body.
+
+        Responses come from the persistent lookup cache when fresh. Deezer
+        reports errors as ``{"error": ...}`` with status 200; those are
+        returned but never cached.
+        """
+
+        def fetch() -> JSONDict:
+            response = self._session.get(url, params=params, timeout=10)
+            response.raise_for_status()
+            return response.json()
+
+        kind = (
+            lookup_cache.SEARCH
+            if url.startswith(self.search_url)
+            else lookup_cache.LOOKUP
+        )
+        return lookup_cache.cached_json("deezer", url, params, fetch, kind)
 
     def commands(self) -> list[ui.Subcommand]:
         """Add beet UI commands to interact with Deezer."""
@@ -106,9 +130,7 @@ class DeezerPlugin(SearchApiMetadataSourcePlugin[IDResponse]):
         if not tracks_data:
             return None
         while "next" in tracks_obj:
-            tracks_obj = self._session.get(
-                tracks_obj["next"], timeout=10
-            ).json()
+            tracks_obj = self._get_json(tracks_obj["next"])
             tracks_data.extend(tracks_obj["data"])
 
         tracks = []
@@ -257,20 +279,14 @@ class DeezerPlugin(SearchApiMetadataSourcePlugin[IDResponse]):
     def get_search_response(self, params: SearchParams) -> list[IDResponse]:
         """Search Deezer and return the raw result payload entries."""
 
-        response = self._session.get(
+        return self._get_json(
             f"{self.search_url}{params.query_type}",
-            params={
-                **params.filters,
-                "q": params.query,
-                "limit": str(params.limit),
-            },
-            timeout=10,
-        )
-        response.raise_for_status()
-        return response.json()["data"]
+            {**params.filters, "q": params.query, "limit": str(params.limit)},
+        )["data"]
 
     def deezerupdate(self, items: Sequence[Item], write: bool) -> None:
         """Obtain rank information from Deezer."""
+        lookup_cache.refresh_reads()
         for index, item in enumerate(items, start=1):
             self._log.info(
                 "Processing {}/{} tracks - {} ", index, len(items), item
@@ -298,9 +314,7 @@ class DeezerPlugin(SearchApiMetadataSourcePlugin[IDResponse]):
 
     def fetch_data(self, url: str) -> JSONDict | None:
         try:
-            response = self._session.get(url, timeout=10)
-            response.raise_for_status()
-            data = response.json()
+            data = self._get_json(url)
         except requests.exceptions.RequestException as e:
             self._log.error("Error fetching data from {}\n Error: {}", url, e)
             return None

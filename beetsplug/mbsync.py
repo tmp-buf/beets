@@ -9,6 +9,7 @@ from beets import library, metadata_plugins, ui
 from beets.autotag import AlbumMatch, Distance, TrackMatch
 from beets.plugins import BeetsPlugin, apply_item_changes
 
+from ._utils import lookup_cache
 from ._utils.source_ids import album_source_id, is_same_track, track_source_id
 
 if TYPE_CHECKING:
@@ -66,6 +67,7 @@ class MBSyncPlugin(BeetsPlugin):
 
     def func(self, lib: Library, opts: MBSyncCLIOpts, args: list[str]) -> None:
         """Command handler for the mbsync function."""
+        lookup_cache.refresh_reads()
         move = ui.should_move(opts.move)
         pretend = opts.pretend
         write = ui.should_write(opts.write)

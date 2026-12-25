@@ -13,6 +13,7 @@ from beets.library import Album, Item
 from beets.plugins import BeetsPlugin
 from beets.ui import Subcommand, print_
 
+from ._utils import lookup_cache
 from ._utils.musicbrainz import MusicBrainzAPIMixin
 from ._utils.source_ids import album_source_id, is_same_track
 
@@ -158,6 +159,7 @@ class MissingPlugin(MusicBrainzAPIMixin, BeetsPlugin):
 
     def commands(self) -> list[Subcommand]:
         def _miss(lib: Library, opts: optparse.Values, args: list[str]) -> None:
+            lookup_cache.refresh_reads()
             self.config.set_args(opts)
             albms = self.config["album"].get()
 
