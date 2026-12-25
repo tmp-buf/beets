@@ -327,3 +327,10 @@ class TestMbGenres(PluginMixin, TestHelper, IOMixin):
         self.run_with_output("mbgenres", "-W")
         assert written == []
         del album
+
+    def test_cached_responses_are_ignored(self):
+        from beets import config
+
+        config["lookup_cache"]["refresh"] = False
+        self.run()
+        assert config["lookup_cache"]["refresh"].get(bool)

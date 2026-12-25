@@ -196,6 +196,8 @@ No API key is needed.
 - IDs of other sources (Discogs, Deezer, ...) are not MusicBrainz IDs, and such
   albums and tracks are skipped.
 - Press Ctrl-C to stop: everything finished so far is already stored.
+- The lookup cache is bypassed (new responses are still stored), so genres that
+  were voted in since the last run are found.
 
 Options:
 
