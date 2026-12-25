@@ -200,6 +200,15 @@ def restore_log_level() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def reset_lookup_cache() -> Iterator[None]:
+    """Never carry open persistent cache connections between tests."""
+    yield
+    from beetsplug._utils import lookup_cache
+
+    lookup_cache.reset()
+
+
+@pytest.fixture(autouse=True)
 def clear_cached_classproperty():
     cached_classproperty.cache.clear()
 
