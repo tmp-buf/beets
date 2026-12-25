@@ -12,6 +12,7 @@ from beets.exceptions import UserError
 from beets.plugins import BeetsPlugin
 from beets.ui import Subcommand
 
+from ._utils import lookup_cache
 from ._utils.musicbrainz import MusicBrainzAPI
 from ._utils.requests import BeetsHTTPError
 
@@ -43,6 +44,8 @@ class MusicBrainzUserAPI(MusicBrainzAPI):
     and I had to reverse-engineer musicbrainzngs to discover that it actually
     uses HTTP 'digest' authentication.
     """
+
+    PERSISTENT_CACHE: ClassVar[bool] = False
 
     auth: HTTPDigestAuth = field(init=False)
 
@@ -186,6 +189,7 @@ class MusicBrainzCollectionPlugin(BeetsPlugin):
     def update_collection(
         self, lib: Library, opts: optparse.Values, args: list[str]
     ) -> None:
+        lookup_cache.refresh_reads()
         self.config.set_args(opts)
         remove_missing = self.config["remove"].get(bool)
         self.update_album_list(lib, lib.albums(), remove_missing)

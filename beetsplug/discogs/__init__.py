@@ -14,7 +14,8 @@ import traceback
 from functools import cache, cached_property
 from itertools import groupby
 from string import ascii_lowercase
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 import confuse
 import requests
@@ -27,6 +28,7 @@ from beets import config, util
 from beets.autotag import AlbumInfo, TrackInfo, string_dist
 from beets.exceptions import UserError
 from beets.metadata_plugins import IDResponse, SearchApiMetadataSourcePlugin
+from beetsplug._utils import lookup_cache
 
 from .states import DISAMBIGUATION_RE, ArtistState, TracklistState
 
@@ -105,6 +107,84 @@ def parse_release_date(
     return released_year or year, month or None, day or None
 
 
+CACHEABLE_PATH_RE = re.compile(
+    r"^/(?:database/search|(?:releases|masters|artists|labels)/\d+)$"
+)
+
+
+class _UncacheableResponseError(Exception):
+    """Carries a non-200 or malformed response past the lookup cache."""
+
+    def __init__(self, content: bytes, status: int) -> None:
+        super().__init__(status)
+        self.content, self.status = content, status
+
+
+class CachingFetcher:
+    """Wrap a ``discogs_client`` fetcher with the persistent lookup cache.
+
+    Only successful, unauthenticated-equivalent GETs of public releases,
+    masters, artists, labels and searches are cached. Everything else (OAuth,
+    users, collections, wantlists, marketplace, any write) passes through.
+    The key never contains the token, and account-specific data is stripped
+    from stored bodies.
+    """
+
+    def __init__(self, fetcher: Any) -> None:
+        self._fetcher = fetcher
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._fetcher, name)
+
+    @staticmethod
+    def _kind(method: str, url: str, data: Any) -> str | None:
+        if method.upper() != "GET" or data:
+            return None
+        path = urlsplit(url).path
+        if not CACHEABLE_PATH_RE.match(path):
+            return None
+        return (
+            lookup_cache.SEARCH
+            if path == "/database/search"
+            else lookup_cache.LOOKUP
+        )
+
+    def fetch(
+        self,
+        client: Any,
+        method: str,
+        url: str,
+        data: Any = None,
+        headers: Any = None,
+        *args: Any,
+        **kwargs: Any,
+    ) -> tuple[bytes, int]:
+        kind = self._kind(method, url, data)
+        if kind is None:
+            return self._fetcher.fetch(
+                client, method, url, data, headers, *args, **kwargs
+            )
+
+        def fetch() -> Any:
+            content, status = self._fetcher.fetch(
+                client, method, url, data, headers, *args, **kwargs
+            )
+            if status != 200:
+                raise _UncacheableResponseError(content, status)
+            try:
+                return json.loads(content)
+            except ValueError:
+                raise _UncacheableResponseError(content, status) from None
+
+        try:
+            body = lookup_cache.cached_json(
+                "discogs", url, None, fetch, kind, sanitize=True
+            )
+        except _UncacheableResponseError as exc:
+            return exc.content, exc.status
+        return json.dumps(body).encode(), 200
+
+
 class DiscogsPlugin(SearchApiMetadataSourcePlugin[IDResponse]):
     discogs_client: Client
 
@@ -171,6 +251,7 @@ class DiscogsPlugin(SearchApiMetadataSourcePlugin[IDResponse]):
             # The rate limit for authenticated users goes up to 60
             # requests per minute.
             self.discogs_client = Client(USER_AGENT, user_token=user_token)
+            self._cache_client(self.discogs_client)
             return
 
         # Get the OAuth token from a file or log in.
@@ -185,6 +266,13 @@ class DiscogsPlugin(SearchApiMetadataSourcePlugin[IDResponse]):
             secret = tokendata["secret"]
 
         self.discogs_client = Client(USER_AGENT, c_key, c_secret, token, secret)
+        self._cache_client(self.discogs_client)
+
+    @staticmethod
+    def _cache_client(client: Client) -> None:
+        """Route the client's requests through the lookup cache."""
+        if not isinstance(client._fetcher, CachingFetcher):
+            client._fetcher = CachingFetcher(client._fetcher)
 
     def reset_auth(self) -> None:
         """Delete token file & redo the auth steps."""
