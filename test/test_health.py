@@ -468,6 +468,14 @@ class FolderMergeTest(HealthTestCase):
         for item in self.lib.items():
             assert os.path.exists(item.path)
 
+    def test_equal_folders_prefer_the_one_not_in_capitals(self):
+        a = os.path.join(self.libdir, "Germ")
+        b = os.path.join(self.libdir, "GERM")
+        os.makedirs(a)
+        os.makedirs(b)
+        merges = doctor.plan_folder_merge(self.lib, [b.encode(), a.encode()])
+        assert [m.target for m in merges] == [a.encode()]
+
     def test_merge_removes_emptied_source(self):
         self.track("Germ", "01.mp3", "One")
         self.track("GERM", "02.mp3", "Two")

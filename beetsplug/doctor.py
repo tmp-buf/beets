@@ -229,7 +229,11 @@ def plan_folder_merge(lib: Library, group: list[bytes]) -> list[FolderMerge]:
     sizes = {p: _folder_size(lib, p) for p in group}
     target = min(
         group,
-        key=lambda p: (-sizes[p], os.fsdecode(p).isupper(), os.fsdecode(p)),
+        key=lambda p: (
+            -sizes[p],
+            os.fsdecode(os.path.basename(p)).isupper(),
+            os.fsdecode(p),
+        ),
     )
     merges = []
     for source in group:
