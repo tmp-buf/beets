@@ -203,13 +203,24 @@ def import_in_place_func(
     for key in ("autotag", "incremental", "resume", "delete"):
         config["import"][key] = False
 
-    result = import_in_place(
-        lib,
-        [os.fsencode(p) for p in args],
-        pretend=bool(opts.pretend),
-        singletons=bool(opts.singletons),
-        flat=bool(opts.flat),
-    )
+    # A big collection takes a minute: show on a tty that it is working.
+    from .session import StatusLine
+
+    status = StatusLine()
+
+    def progress(text: str) -> None:
+        with status.lock:
+            status.msg = text
+
+    with status.busy("Looking for music"):
+        result = import_in_place(
+            lib,
+            [os.fsencode(p) for p in args],
+            pretend=bool(opts.pretend),
+            singletons=bool(opts.singletons),
+            flat=bool(opts.flat),
+            progress=progress,
+        )
     if opts.pretend:
         for line in result.lines:
             ui.print_(line)

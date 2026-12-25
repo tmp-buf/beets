@@ -324,6 +324,17 @@ class RerunTest(InPlaceTestCase):
         )
         assert len(self.in_place().duplicates) == 1
 
+    def test_progress_names_what_is_being_read(self):
+        self.album("Some Artist", "[1997] Some Album")
+        self.album("Some Artist", "[1998] Other Album")
+        seen: list[str] = []
+        self.in_place(progress=seen.append)
+        assert seen[0].startswith("Looking for music in")
+        assert [s for s in seen if s.startswith("Reading [")] == [
+            "Reading [1/2] [1997] Some Album",
+            "Reading [2/2] [1998] Other Album",
+        ]
+
     def test_pretend_changes_nothing(self):
         self.album("Some Artist", "[1997] Some Album")
         result = self.in_place(pretend=True)
