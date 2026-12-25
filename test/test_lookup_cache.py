@@ -185,7 +185,6 @@ class TestStore:
         assert 0 < cache.stats()["entries"] <= 120
         assert not cache.disabled
 
-
     def test_finished_threads_release_their_connections(self, cache):
         import gc
         import os
