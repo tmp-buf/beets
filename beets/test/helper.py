@@ -109,6 +109,8 @@ class ConfigMixin:
         config["ui"]["color"] = False
         config["threaded"] = False
         config["create_backup_before_migrations"] = False
+        # Tests must never read or write a persistent metadata cache.
+        config["lookup_cache"]["enabled"] = False
         cls._default_config_sources = deepcopy(config.sources)
         return deepcopy(cls._default_config_sources)
 

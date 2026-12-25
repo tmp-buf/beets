@@ -14,6 +14,19 @@ pluginpath: []
 
 raise_on_error: no
 
+# --------------- Metadata lookup cache ---------------
+
+lookup_cache:
+    enabled: yes
+    refresh: no
+    # Lifetimes in days.
+    ttl:
+        lookup: 30
+        search: 7
+        empty: 1
+    # Size cap in MiB; expired and then oldest entries are pruned.
+    max_size: 200
+
 # --------------- Import ---------------
 
 clutter: ["Thumbs.DB", ".DS_Store"]
