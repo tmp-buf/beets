@@ -530,6 +530,21 @@ class FillMissingTagsTest(BeetsTestCase):
         fill_missing_tags(items, b"/m")
         assert items[0].track == 1
 
+    def test_a_year_is_not_a_track_number(self):
+        items = self.items("/m/Artist/[1997] Album/1979.mp3")
+        fill_missing_tags(items, b"/m")
+        assert items[0].track == 0
+        assert items[0].title == "1979"
+
+    def test_a_number_is_not_an_artist(self):
+        items = self.items(
+            "/m/Metallica/[1983] Kill/1-01 Hit.mp3",
+            "/m/Metallica/[1983] Kill/1-02 Run.mp3",
+        )
+        fill_missing_tags(items, b"/m")
+        assert {i.artist for i in items} == {"Metallica"}
+        assert {i.albumartist for i in items} == {"Metallica"}
+
 
 class MbsyncTest(PluginMixin, BeetsTestCase):
     plugin = "mbsync"

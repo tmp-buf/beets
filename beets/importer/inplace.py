@@ -130,6 +130,22 @@ def _fill_from_filenames(items: Sequence[library.Item], va: bool) -> None:
             ff.apply_matches(d, _DebugLog())  # type: ignore[arg-type]
 
 
+# Track numbers read from names above this are years or other numbers
+# ("1979.mp3").
+MAX_NAME_TRACK = 99
+
+
+def _drop_implausible(before: dict[library.Item, tuple[str, int]]) -> None:
+    """Undo guesses from file names that cannot be right: an artist that is
+    only digits ("1-01 Hit.mp3") and a track number that is no track number.
+    """
+    for item, (artist, track) in before.items():
+        if item.artist != artist and item.artist.strip().isdigit():
+            item.artist = artist
+        if item.track != track and item.track > MAX_NAME_TRACK:
+            item.track = track
+
+
 @dataclass
 class FolderInfo:
     artist: str = ""
@@ -199,7 +215,9 @@ def fill_missing_tags(
     info = _folder_info(items, toppath, artist_dir, collection)
     va = info.artist.lower() in VA_ARTISTS and bool(info.artist)
 
+    before = {item: (item.artist, item.track) for item in items}
     _fill_from_filenames(items, va)
+    _drop_implausible(before)
 
     if info.artist and not va:
         for item in items:
