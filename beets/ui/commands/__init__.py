@@ -101,6 +101,14 @@ _COMMAND_SPECS: tuple[tuple[str, str, str, str, tuple[str, ...], bool], ...] = (
         False,
     ),
     (
+        "skipped",
+        "skipped_cmd",
+        "skipped",
+        "review albums and tracks the importer skipped",
+        (),
+        False,
+    ),
+    (
         "config",
         "config_cmd",
         "config",

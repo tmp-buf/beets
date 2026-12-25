@@ -196,6 +196,62 @@ Optional command flags:
     better choice. Reimporting uses the full matching machinery to guess
     metadata matches; ``mbsync`` just relies on MusicBrainz IDs.
 
+.. _skipped-cmd:
+
+skipped
+~~~~~~~
+
+::
+
+    beet skipped [--above N] [PATH...]
+    beet skipped --accept N [-p] [-y] [PATH...]
+    beet skipped --review [PATH...]
+    beet skipped --scan | --refresh | --forget [-y] [PATH...]
+
+Review the albums and tracks that :ref:`import <import-cmd>` skipped, without
+looking anything up again. Whenever a task is skipped (by you, by
+``quiet_fallback`` or as a duplicate), beets saves the paths, the reason, the
+five best candidates with all their metadata and a fingerprint of the files
+(path, size, modification time) in ``skipped.db`` next to your configuration.
+Nothing is saved for aborted imports or with ``--pretend``. The file is only a
+cache: delete it whenever you like, and a problem with it (corruption, a lock)
+never stops an import. An entry disappears once its files are imported or no
+longer exist.
+
+Without options the command lists the skips, best match first: the score, the
+reason (``no-match``, ``weak-match``, ``close-matches``, ``duplicate`` or
+``user``), the current tags and the best guess with its source, the penalties
+and the number of missing or unmatched tracks. Scores are calculated again
+from the saved candidates with your *current* ``match`` settings, so no network
+access is needed. An entry whose files changed since the skip is shown as
+``stale`` and has no score. ``PATH`` arguments limit the command to skips
+inside those paths.
+
+* ``--above N``: only list skips with a best match of at least N percent.
+* ``--accept N``: show every skip with a recalculated match of at least N
+  percent and import them all after one confirmation (``-y`` answers it;
+  without a terminal and without ``-y`` the command only prints the list;
+  ``-p`` only prints). Duplicates, stale entries and matches with missing or
+  unmatched tracks are never included. The best match is applied; a duplicate
+  that turns up meanwhile is skipped, whatever ``duplicate_action`` says.
+* ``--review``: go through the skips one by one with the usual import prompt
+  (all its options work), prefilled with the saved candidates. Stale entries
+  and entries without candidates are looked up as usual. Needs a terminal.
+* ``--scan``: for skips in ``import.log`` that have no entry yet, look up
+  candidates and save them, without importing. Progress is shown; press
+  ctrl-c to stop and run it again to continue where it left off. Only
+  directories can be recovered from the log, and the entry's reason is
+  derived from the lookup (or ``duplicate`` for ``duplicate-skip``).
+* ``--refresh``: look the saved skips up again and save the result. This also
+  sets ``lookup_cache.refresh`` to true for the run, if the configuration has a
+  ``lookup_cache`` section, so that a response cache is bypassed.
+* ``--forget``: drop the entries (of the given paths; all, after asking,
+  without paths).
+
+``--accept`` and ``--review`` run the regular importer with the saved candidates
+instead of a lookup, so duplicate checks, plugin events, ``copy``/``move``,
+``write`` and the ``incremental`` history work as in any import.
+
 .. _list-cmd:
 
 list
