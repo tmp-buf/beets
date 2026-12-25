@@ -28,6 +28,13 @@ New features
   ``-m``/``--min-bpm`` and ``-M``/``--max-bpm`` flags) to restrict the detected
   BPM to a range, which helps against wrong detections such as syncopated
   breakbeats.
+- :ref:`skipped-cmd`: New ``beet skipped`` command. The importer now saves
+  every album or track it skips (by you, by ``quiet_fallback`` or as a
+  duplicate) with its best candidates in ``skipped.db``. ``beet skipped`` lists
+  them with scores recalculated under your current settings (no network), can
+  import the good ones in one go (``--accept N``), walk through them with the
+  normal import prompt (``--review``), and look up skips from ``import.log``
+  (``--scan``) or again (``--refresh``).
 
 - :ref:`lookup-cache`: Responses from MusicBrainz, Discogs and Deezer are now
   kept in a persistent ``lookup_cache.db`` in the config directory (lookups 30
@@ -39,6 +46,8 @@ New features
 Bug fixes
 ~~~~~~~~~
 
+- :ref:`import-cmd`: Duplicates skipped by ``duplicate_action: skip`` are logged
+  as ``duplicate-skip`` in ``import.log`` again, not as ``duplicate-keep``.
 - :ref:`import-cmd`: Prevent :ref:`remux_mp3_in_wav` from deleting files that
   already have a ``.mp3`` extension after extracting the MP3 stream in place.
   :bug:`6748`
