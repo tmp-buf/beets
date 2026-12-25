@@ -155,6 +155,20 @@ class RelocateTest(HealthTestCase):
         assert "Repointed" not in out
         assert not os.path.exists(self.lib.get_item(gone.id).path)
 
+    def test_renamed_files_are_not_scored_against_every_item(self):
+        items = [self.track("old", f"{n}.mp3", f"Title {n}") for n in range(30)]
+        for n in range(30):
+            os.rename(
+                os.path.join(self.libdir, "old", f"{n}.mp3"),
+                os.path.join(self.libdir, "old", f"renamed {n}.mp3"),
+            )
+        with patch.object(relocate, "score", wraps=relocate.score) as score:
+            self.relocate("-y")
+        assert score.call_count < 3 * len(items)
+        for n, item in enumerate(items):
+            expected = f"renamed {n}.mp3"
+            assert self.lib.get_item(item.id).filepath.name == expected
+
     def test_length_mismatch_does_not_veto(self):
         item = self.track("old", "a.mp3", "A", length=999.0)
         self.move_dir("old", "new")
