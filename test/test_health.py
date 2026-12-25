@@ -137,6 +137,24 @@ class RelocateTest(HealthTestCase):
             == "Seed (2004 Version).mp3"
         )
 
+    def test_same_track_name_on_another_album_is_not_taken(self):
+        def tagged(folder, album):
+            item = self.track(folder, "01 Intro.mp3", "Intro")
+            mf = MediaFile(item.path)
+            mf.album = album
+            mf.save()
+            item.read()
+            item.store()
+            return item
+
+        gone = tagged("X", "Album X")
+        other = tagged("Y", "Album Y")
+        other.remove()  # a new album that is not in the library
+        os.remove(gone.path)
+        out = self.relocate("-y")
+        assert "Repointed" not in out
+        assert not os.path.exists(self.lib.get_item(gone.id).path)
+
     def test_length_mismatch_does_not_veto(self):
         item = self.track("old", "a.mp3", "A", length=999.0)
         self.move_dir("old", "new")

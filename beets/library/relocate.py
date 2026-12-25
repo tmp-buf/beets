@@ -216,8 +216,12 @@ def score(item: Item, cand: Candidate, tags: Tags) -> float | None:
     if artist and tags.artist:
         pts += 1 if artist == tags.artist else -1
     album = _norm(item.album)
-    if album and tags.album and album == tags.album:
-        pts += 1
+    if album and tags.album:
+        if album == tags.album:
+            pts += 1
+        elif not mbid_equal:
+            # Same title and artist on another album ("Intro"): not ours.
+            return None
     # Stored length may be the source's; it only adds, never vetoes.
     lengths = [item.length, item.get("matched_length", with_album=False)]
     if tags.length and any(
