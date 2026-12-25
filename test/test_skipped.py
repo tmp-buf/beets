@@ -424,6 +424,35 @@ class AcceptTest(SkippedTestBase):
         assert not len(self.lib.items())
         assert len(self.entries()) == 3
 
+    def test_unsafe_at_import_time_keeps_the_reason(self):
+        from beets.ui.commands import skipped
+
+        album = self.make("a")
+        self.skip_all(album)
+        (before,) = self.entries()
+        assert before.reason != "user"
+        started = []
+        produce = skipped.SkippedImportSession.produce_tasks
+
+        def produce_and_note(session):
+            started.append(1)
+            return produce(session)
+
+        # The match was fine when listed, but no longer when imported.
+        with (
+            patch.object(
+                skipped.SkippedImportSession, "produce_tasks", produce_and_note
+            ),
+            patch.object(
+                skipped, "percent", lambda _: 10.0 if started else 99.0
+            ),
+        ):
+            out = self.run_with_output("skipped", "--accept", "50", "-y")
+        assert "no longer a safe match" in out
+        assert not len(self.lib.items())
+        (after,) = self.entries()
+        assert after.reason == before.reason
+
     def test_changed_settings_keep_unsafe_matches_out(self):
         self.skip_all(_make_album(self.root, "a"))
         out = self.run_with_output("skipped", "--accept", "100", "-p")

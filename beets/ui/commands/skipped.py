@@ -260,6 +260,8 @@ class SkippedImportSession(TerminalImportSession):
             ui.print_(f"  {percent(best):.1f}%  {_guess(best)}")
             return best
         ui.print_("  no longer a safe match, kept in the skipped list")
+        # Not the user's choice: keep the reason the entry had.
+        task.skip_auto = True
         return importer.Action.SKIP
 
     def choose_match(self, task: ImportTask) -> Any:
