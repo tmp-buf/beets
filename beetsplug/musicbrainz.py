@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 
     from beets.library import Item
     from beets.metadata_plugins import QueryType, SearchParams
+    from beets.ui import Subcommand
 
     from ._utils.musicbrainz import (
         Alias,
@@ -336,6 +337,8 @@ class MusicBrainzPlugin(SearchApiMetadataSourcePlugin[IDResponse]):
             {
                 "genres": False,
                 "genres_tag": "genre",
+                "genres_max": 3,
+                "genres_min_votes": 1,
                 "external_ids": {
                     "discogs": False,
                     "bandcamp": False,
@@ -355,6 +358,11 @@ class MusicBrainzPlugin(SearchApiMetadataSourcePlugin[IDResponse]):
                 "'musicbrainz.searchlimit' configuration option",
                 "'musicbrainz.search_limit'",
             )
+
+    def commands(self) -> list[Subcommand]:
+        from ._utils.mbgenres import make_command
+
+        return [make_command(self)]
 
     def _parse_artist_credits(
         self, artist_credits: list[ArtistCredit]

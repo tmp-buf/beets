@@ -926,6 +926,10 @@ class MusicBrainzAPI(RequestHandler):
         kwargs["includes"].append("releases")
         return self._lookup("recording", id_, **kwargs)
 
+    def get_artist(self, id_: str, **kwargs: Unpack[LookupKwargs]) -> Artist:
+        """Retrieve an artist by its MusicBrainz ID."""
+        return self._lookup("artist", id_, **kwargs)
+
     def get_work(self, id_: str, **kwargs: Unpack[LookupKwargs]) -> Work:
         """Retrieve a work by its MusicBrainz ID."""
         return self._lookup("work", id_, **kwargs)

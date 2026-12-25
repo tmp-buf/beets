@@ -33,6 +33,8 @@ Default
         extra_tags: []
         genres: no
         genres_tag: genre
+        genres_max: 3
+        genres_min_votes: 1
         external_ids:
             discogs: no
             bandcamp: no
@@ -119,7 +121,8 @@ Default
     Use MusicBrainz genre tags to populate (and replace if it's already set) the
     ``genre`` tag. This will make it a list of all the genres tagged for the release
     and the release-group on MusicBrainz, separated by "; " and sorted by the total
-    number of votes.
+    number of votes. This applies to new imports and re-imports. To fill in the
+    genres of music that is already in your library, use :ref:`mbgenres-cmd`.
 
 .. conf:: external_ids
 
@@ -152,10 +155,62 @@ Default
     Either ``genre`` or ``tag``. Specify ``genre`` to use just musicbrainz genre and
     ``tag`` to use all user-supplied musicbrainz tags.
 
+.. conf:: genres_max
+    :default: 3
+
+    The most genres :ref:`mbgenres-cmd` stores per album or track (``0`` for no
+    limit). Imports are not affected.
+
+.. conf:: genres_min_votes
+    :default: 1
+
+    :ref:`mbgenres-cmd` ignores genres with fewer votes than this.
+
 .. conf:: aliases_as_credits
     :default: no
 
     Use the "aliases" data from MusicBrainz as the value for ``*_credit`` fields.
+
+.. _mbgenres-cmd:
+
+Filling in genres: ``mbgenres``
+-------------------------------
+
+::
+
+    beet mbgenres [-fpwW] [-n N] [--min-votes N] [QUERY]
+
+Fills in the missing ``genres`` of albums and singletons that are already in your
+library, using the curated MusicBrainz genres (or user tags, see ``genres_tag``).
+No API key is needed.
+
+- Albums with a release ID take the genres of the release and its release group,
+  ordered by votes, from a single request. If MusicBrainz has none, the genres of
+  the album artists are used. Singletons use their recording, then their artist.
+  Artists are looked up once per run.
+- The genres are stored on the album and on its tracks. Tracks that already have
+  genres of their own are never replaced, and an album that has genres only fills
+  the tracks that lack them, without any request.
+- Nothing is erased when a lookup fails or finds nothing. After five failed
+  requests in a row the command stops.
+- IDs of other sources (Discogs, Deezer, ...) are not MusicBrainz IDs, and such
+  albums and tracks are skipped.
+- Press Ctrl-C to stop: everything finished so far is already stored.
+
+Options:
+
+- ``-f``, ``--force``: replace existing genres, too. Tracks whose genres differ
+  from those of their album are still kept.
+- ``-p``, ``--pretend``: show what would be set, without storing or writing
+  anything. Lookups are still made.
+- ``-w``, ``--write`` / ``-W``, ``--nowrite``: write the new genres to the files,
+  or not. The default is the ``import.write`` setting.
+- ``-n``, ``--max N``: at most N genres (default ``genres_max``).
+- ``--min-votes N``: ignore genres with fewer votes (default ``genres_min_votes``).
+
+MusicBrainz allows about one request per second, so a run takes roughly one second
+per album with genres to look up. The command prints an estimate first, a line for
+every album, and a summary with the number of results per source.
 
 .. include:: ./shared_metadata_source_config.rst
 
