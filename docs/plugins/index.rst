@@ -72,6 +72,7 @@ databases. They share the following configuration options:
     convert
     deezer
     discogs
+    doctor
     duplicates
     edit
     embedart
@@ -351,6 +352,10 @@ Miscellaneous
 :doc:`convert <convert>`
     Transcode music and embed album art while exporting to a different
     directory.
+
+:doc:`doctor <doctor>`
+    Audit the library for missing files, wrong lengths and other problems, and
+    offer fixes.
 
 :doc:`duplicates <duplicates>`
     List duplicate tracks or albums.
