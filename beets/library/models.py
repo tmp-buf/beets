@@ -752,6 +752,11 @@ class Album(LibModel):
         return sum(item.length for item in self.items())
 
 
+# Seconds by which a stored and a new length may differ before the stored
+# one is kept as `matched_length`.
+MATCHED_LENGTH_TOLERANCE = 2.0
+
+
 class Item(LibModel):
     """Represent a song or track."""
 
@@ -856,6 +861,10 @@ class Item(LibModel):
     }
 
     @cached_classproperty
+    def _types(cls) -> dict[str, types.Type]:
+        return {**super()._types, "matched_length": types.DurationType()}
+
+    @cached_classproperty
     def _queries(cls) -> dict[str, FieldQueryType]:
         return {**super()._queries, "singleton": dbcore.query.SingletonQuery}
 
@@ -954,6 +963,8 @@ class Item(LibModel):
             value = bytestring_path(value)
         elif key == "album_id":
             self._cached_album = None
+        elif key == "length":
+            self._keep_matched_length(value)
 
         changed = super()._setitem(key, value)
 
@@ -965,6 +976,26 @@ class Item(LibModel):
             )
         ):
             self.mtime = 0  # Reset mtime on dirty.
+
+    def _keep_matched_length(self, new_length: Any) -> None:
+        """Keep the length of the matched source before replacing it.
+
+        Older items store the length of their matched track in ``length``.
+        When a new audio length differs a lot, move the old value to the
+        flexible ``matched_length`` unless that already holds a value.
+        """
+        old = self._values_fixed.get("length")
+        if (
+            old
+            and new_length
+            and "matched_length" not in self._values_flex
+            and abs(old - new_length) > MATCHED_LENGTH_TOLERANCE
+            and (
+                self._values_fixed.get("mb_trackid")
+                or self._values_flex.get("data_source")
+            )
+        ):
+            self._setitem("matched_length", old)
 
     def __getitem__(self, key: str) -> Any:
         """Get the value for a field, falling back to the album if
