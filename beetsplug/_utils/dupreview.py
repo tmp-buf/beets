@@ -371,6 +371,8 @@ class Review:
         gone_ids = {i.id for i in gone}
         in_use = {i.path for i in self.lib.items() if i.id not in gone_ids}
         in_use |= {os.path.realpath(i.path) for i in keep}
+        if delete:
+            self._spare_shared_art(gone)
         for item in gone:
             shared = delete and (
                 item.path in in_use or os.path.realpath(item.path) in in_use
@@ -390,6 +392,34 @@ class Review:
                 continue
             self.stats["deleted" if delete else "removed"] += 1
         return True
+
+    def _spare_shared_art(self, gone: Sequence[Item]) -> None:
+        """Forget the cover of albums that are about to be emptied when
+        another album uses the same cover file: removing an album deletes
+        its cover.
+        """
+        gone_ids = {i.id for i in gone}
+        albums = {
+            a.id: a
+            for i in gone
+            if i.album_id is not None and (a := self.lib.get_album(i.album_id))
+        }
+        emptied = [
+            a
+            for a in albums.values()
+            if a.artpath and all(i.id in gone_ids for i in a.items())
+        ]
+        if not emptied:
+            return
+        others = {
+            a.artpath
+            for a in self.lib.albums()
+            if a.artpath and a.id not in {e.id for e in emptied}
+        }
+        for album in emptied:
+            if album.artpath in others:
+                album.artpath = None
+                album.store(fields=["artpath"], inherit=False)
 
     def summary(self, shown: int) -> None:
         parts = [f"{shown} groups shown"]
