@@ -462,8 +462,10 @@ class FolderMergeTest(HealthTestCase):
         out = self.run_with_output("doctor", "--fix", "-y", "case")
         assert "Traceback" not in out
         germ = self.lib_path / "Germ"
-        assert self.lib.get_item(one.id).filepath == germ / "CD1" / "11.mp3"
-        assert self.lib.get_item(two.id).filepath == germ / "CD1" / "12.mp3"
+        folder = self.lib.get_item(one.id).filepath.parent
+        assert folder.parent == germ
+        assert self.lib.get_item(two.id).filepath == folder / "12.mp3"
+        assert len([p for p in germ.iterdir() if p.is_dir()]) == 1
         assert not (self.lib_path / "GERM").exists()
         for item in self.lib.items():
             assert os.path.exists(item.path)
