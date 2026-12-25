@@ -26,6 +26,7 @@ import json
 import sqlite3
 import threading
 import time
+import weakref
 import zlib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -175,6 +176,17 @@ def strip_private(body: Any) -> Any:
     return body
 
 
+class _Holder:
+    """Owns one connection; closes it when dropped (e.g. its thread ended)."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self.conn = conn
+
+    def __del__(self) -> None:
+        with contextlib.suppress(Exception):
+            self.conn.close()
+
+
 class LookupCache:
     """SQLite-backed key/value store with expiry. Safe across threads and
     processes. Never raises: on failure it disables itself.
@@ -185,7 +197,8 @@ class LookupCache:
         self.disabled = False
         self._local = threading.local()
         self._lock = threading.Lock()
-        self._conns: list[sqlite3.Connection] = []
+        # Weak, so a finished thread's connection is closed, not kept.
+        self._conns: weakref.WeakSet[_Holder] = weakref.WeakSet()
         self._writes = 0
 
     # Connection handling
@@ -203,9 +216,9 @@ class LookupCache:
         )
 
     def _connect(self) -> sqlite3.Connection:
-        conn = getattr(self._local, "conn", None)
-        if conn is not None:
-            return conn
+        holder = getattr(self._local, "holder", None)
+        if holder is not None:
+            return holder.conn
         conn = sqlite3.connect(
             self.path,
             timeout=2.0,
@@ -220,9 +233,9 @@ class LookupCache:
         except BaseException:
             conn.close()
             raise
-        self._local.conn = conn
+        holder = self._local.holder = _Holder(conn)
         with self._lock:
-            self._conns.append(conn)
+            self._conns.add(holder)
         return conn
 
     def _init_schema(self, conn: sqlite3.Connection) -> None:
@@ -254,10 +267,11 @@ class LookupCache:
 
     def close(self) -> None:
         with self._lock:
-            conns, self._conns = self._conns, []
-        for conn in conns:
+            holders = list(self._conns)
+            self._conns = weakref.WeakSet()
+        for holder in holders:
             with contextlib.suppress(sqlite3.Error):
-                conn.close()
+                holder.conn.close()
         self._local = threading.local()
 
     def _run(
