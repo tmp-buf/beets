@@ -109,6 +109,14 @@ _COMMAND_SPECS: tuple[tuple[str, str, str, str, tuple[str, ...], bool], ...] = (
         False,
     ),
     (
+        "cache",
+        "cache_cmd",
+        "cache",
+        "inspect or clear the metadata lookup cache",
+        (),
+        False,
+    ),
+    (
         "completion",
         "completion_cmd",
         "completion",

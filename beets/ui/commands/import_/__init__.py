@@ -25,6 +25,7 @@ class ImportCLIOpts(Protocol):
     library: bool | None
     from_logfiles: list[str] | None
     retry_skipped: bool | None
+    refresh: bool | None
 
 
 def get_common_path(paths_string: str) -> str:
@@ -145,6 +146,9 @@ def import_files(
 
 def import_func(lib: Library, opts: ImportCLIOpts, args: list[str]) -> None:
     config["import"].set_args(vars(opts))
+
+    if opts.refresh:
+        config["lookup_cache"]["refresh"] = True
 
     # Special case: --copy flag suppresses import_move (which would
     # otherwise take precedence).
@@ -424,6 +428,12 @@ import_cmd.parser.add_option(
     dest="retry_skipped",
     action="store_true",
     help="re-import paths still marked skipped in the import log",
+)
+import_cmd.parser.add_option(
+    "--refresh",
+    dest="refresh",
+    action="store_true",
+    help="ignore cached metadata lookups and fetch fresh data",
 )
 import_cmd.parser.add_option(
     "--set",
