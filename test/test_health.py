@@ -422,6 +422,20 @@ class FolderMergeTest(HealthTestCase):
         assert MediaFile(germ / "01.mp3").title == "One"
         assert "not merged, target exists" in out
 
+    def test_nested_case_variants_inside_a_merged_folder(self):
+        for n in "1234":
+            self.track("Germ", f"0{n}.mp3", f"T{n}")
+        one = self.track("GERM/CD1", "11.mp3", "Eleven")
+        two = self.track("GERM/cd1", "12.mp3", "Twelve")
+        out = self.run_with_output("doctor", "--fix", "-y", "case")
+        assert "Traceback" not in out
+        germ = self.lib_path / "Germ"
+        assert self.lib.get_item(one.id).filepath == germ / "CD1" / "11.mp3"
+        assert self.lib.get_item(two.id).filepath == germ / "CD1" / "12.mp3"
+        assert not (self.lib_path / "GERM").exists()
+        for item in self.lib.items():
+            assert os.path.exists(item.path)
+
     def test_merge_removes_emptied_source(self):
         self.track("Germ", "01.mp3", "One")
         self.track("GERM", "02.mp3", "Two")

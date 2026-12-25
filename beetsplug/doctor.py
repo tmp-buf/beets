@@ -396,15 +396,31 @@ def fix_case(
     if not _confirm(opts, f"Merge {len(merges)} folders"):
         return
     relocate.backup_database(lib)
-    for m in merges:
-        apply_folder_merge(lib, m)
-        for left in m.conflicts:
-            ui.print_(
-                ui.colorize(
-                    "text_warning",
-                    f"  not merged, target exists: {displayable_path(left)}",
-                )
-            )
+    reported: set[bytes] = set()
+    # A merge moves folders that other groups were planned in (nested case
+    # variants), so every group is planned again right before it is applied
+    # and the library is rescanned for variants the merges brought together.
+    for _round in range(5):
+        moved_any = False
+        for group in groups:
+            if not all(os.path.isdir(p) for p in group):
+                continue
+            for m in plan_folder_merge(lib, group):
+                moved_any |= bool(apply_folder_merge(lib, m))
+                for left in m.conflicts:
+                    if left in reported:
+                        continue
+                    reported.add(left)
+                    ui.print_(
+                        ui.colorize(
+                            "text_warning",
+                            "  not merged, target exists: "
+                            f"{displayable_path(left)}",
+                        )
+                    )
+        if not moved_any:
+            break
+        groups = _scan(lib)[1]
 
 
 # Checks.
