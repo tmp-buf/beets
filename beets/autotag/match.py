@@ -604,6 +604,30 @@ def _add_candidate(
     return match
 
 
+def propose_albums(source: Source, infos: Iterable[AlbumInfo]) -> Proposal:
+    """Score already known `infos` against `source` like `tag_album` does,
+    without any lookup. Return the sorted `AlbumMatch` candidates and the
+    recommendation under the current match settings.
+    """
+    candidates: Candidates[AlbumMatch] = {}
+    for info in infos:
+        _add_candidate(source, candidates, info)
+    candidates_sorted = _sort_candidates(candidates.values())
+    return Proposal(candidates_sorted, _recommendation(candidates_sorted))
+
+
+def propose_tracks(item: Item, infos: Iterable[TrackInfo]) -> Proposal:
+    """Score already known `infos` against `item` like `tag_item` does,
+    without any lookup.
+    """
+    candidates: Candidates[TrackMatch] = {}
+    for info in infos:
+        dist = track_distance(item, info, incl_artist=True)
+        candidates[info.identifier] = TrackMatch(dist, info, item)
+    candidates_sorted = _sort_candidates(candidates.values())
+    return Proposal(candidates_sorted, _recommendation(candidates_sorted))
+
+
 def tag_album(
     source: Source,
     search_artist: str | None = None,

@@ -249,6 +249,7 @@ class TerminalImportSession(importer.ImportSession):
         assert task.rec is not None
         assert task.candidates is not None
         action = _summary_judgment(task.rec)
+        task.skip_auto = action == importer.Action.SKIP
         if action == importer.Action.APPLY:
             match = task.candidates[0]
             # TODO: introduce AlbumImportTask to remove this assertion
@@ -317,6 +318,7 @@ class TerminalImportSession(importer.ImportSession):
         assert task.rec is not None
         assert task.candidates is not None
         action = _summary_judgment(task.rec)
+        task.skip_auto = action == importer.Action.SKIP
         if action == importer.Action.APPLY:
             match = task.candidates[0]
             # TODO: introduce AlbumImportTask to remove this assertion

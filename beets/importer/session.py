@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 from beets import config, logging, plugins, util
 from beets.util import displayable_path, normpath, pipeline, syspath
 
+from . import skipstore
 from . import stages as stagefuncs
 from .actions import Action, DuplicateAction
 from .state import ImportState
@@ -168,16 +169,33 @@ class ImportSession:
             # Duplicate: log all three choices (skip, keep both, and trump).
             if task.duplicate_action is DuplicateAction.REMOVE:
                 self.tag_log("duplicate-replace", paths)
-            elif task.choice_flag in (Action.ASIS, Action.APPLY):
-                self.tag_log("duplicate-keep", paths)
             elif task.skip:
                 self.tag_log("duplicate-skip", paths)
+                self.save_skip(task, duplicate=True)
+            elif task.choice_flag in (Action.ASIS, Action.APPLY):
+                self.tag_log("duplicate-keep", paths)
         else:
             # Non-duplicate: log "skip" and "asis" choices.
             if task.choice_flag is Action.ASIS:
                 self.tag_log("asis", paths)
             elif task.skip:
                 self.tag_log("skip", paths)
+                self.save_skip(task)
+
+    def save_skip(self, task: ImportTask, duplicate: bool = False) -> None:
+        """Save a skipped task for `beet skipped`. Failures are ignored."""
+        if self.query is None:
+            skipstore.record(task, duplicate, task.skip_auto)
+
+    def produce_tasks(self) -> Iterator[stagefuncs.StageMessage]:
+        """Return the tasks to import: by default those found in `paths`."""
+        return stagefuncs.read_tasks(self)
+
+    def inject_candidates(self, task: ImportTask) -> bool:
+        """Set `task.candidates` and `task.rec` without a lookup and return
+        `True`, if the session has them already.
+        """
+        return False
 
     def lookup_status(self, task: ImportTask) -> AbstractContextManager[Any]:
         """Context wrapped around a task's candidate lookup (UI hook)."""
@@ -210,7 +228,7 @@ class ImportSession:
         stages: list[Iterator[stagefuncs.StageMessage]]
         # Set up the pipeline.
         if self.query is None:
-            stages = [stagefuncs.read_tasks(self)]
+            stages = [self.produce_tasks()]
         else:
             stages = [stagefuncs.query_tasks(self)]
 
@@ -320,6 +338,7 @@ class ImportSession:
         """Note that all stages have finished processing `task`."""
         if not task.skip:
             self._imported_items.update(i.path for i in task.imported_items())
+            skipstore.forget_imported(task)
         with self._in_flight_changed:
             self._in_flight.discard(task)
             self._in_flight_changed.notify_all()

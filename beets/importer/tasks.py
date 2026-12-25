@@ -272,6 +272,8 @@ class ImportTask(BaseImportTask):
     # Keep track of the current task item
     candidates: Sequence[AlbumMatch | TrackMatch] | None = None
     rec: Recommendation | None = None
+    # Set when the import mode, not the user, skipped the task.
+    skip_auto: bool = False
     duplicate_action: DuplicateAction | None = None
     # Whether `remove_duplicates` only removes the library entries.
     keep_old_files = False

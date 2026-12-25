@@ -66,9 +66,10 @@ def paths_from_logfile(path: str) -> Iterator[str]:
             yield get_common_path(paths)
 
 
-def unresolved_skips(path: str) -> list[str]:
-    """Return paths whose latest entry in the import log is a skip and
-    that still exist on disk, in the order they were first logged.
+def unresolved_skip_verbs(path: str) -> dict[str, str]:
+    """Return the paths whose latest entry in the import log is a skip and
+    that still exist on disk, mapped to that entry's verb, in the order they
+    were first logged.
     """
     last: dict[str, str] = {}
     with open(path, encoding="utf-8") as fp:
@@ -82,11 +83,18 @@ def unresolved_skips(path: str) -> list[str]:
                 "duplicate-replace",
             }:
                 last[get_common_path(paths)] = verb
-    return [
-        p
+    return {
+        p: verb
         for p, verb in last.items()
         if verb in {"skip", "duplicate-skip"} and os.path.exists(syspath(p))
-    ]
+    }
+
+
+def unresolved_skips(path: str) -> list[str]:
+    """Return paths whose latest entry in the import log is a skip and
+    that still exist on disk, in the order they were first logged.
+    """
+    return list(unresolved_skip_verbs(path))
 
 
 def parse_logfiles(logfiles: list[str]) -> Iterator[str]:
@@ -104,6 +112,19 @@ def parse_logfiles(logfiles: list[str]) -> Iterator[str]:
             ) from err
 
 
+def open_import_log() -> logging.Handler | None:
+    """Return a handler for the file in `import.log`, if one is set."""
+    if config["import"]["log"].get() is None:
+        return None
+    logpath = syspath(config["import"]["log"].as_filename())
+    try:
+        return logging.FileHandler(logpath, encoding="utf-8")
+    except OSError:
+        raise UserError(
+            f"Could not open log file for writing: {displayable_path(logpath)}"
+        )
+
+
 def import_files(
     lib: Library,
     paths: list[bytes],
@@ -117,18 +138,7 @@ def import_files(
     if config["import"]["quiet"] and config["import"]["timid"]:
         raise UserError("can't be both quiet and timid")
 
-    # Open the log.
-    if config["import"]["log"].get() is not None:
-        logpath = syspath(config["import"]["log"].as_filename())
-        try:
-            loghandler = logging.FileHandler(logpath, encoding="utf-8")
-        except OSError:
-            raise UserError(
-                "Could not open log file for writing:"
-                f" {displayable_path(logpath)}"
-            )
-    else:
-        loghandler = None
+    loghandler = open_import_log()
 
     # Never ask for input in quiet mode.
     if config["import"]["resume"].get() == "ask" and config["import"]["quiet"]:
