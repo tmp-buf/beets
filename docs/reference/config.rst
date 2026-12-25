@@ -1253,6 +1253,52 @@ the video tracks), set it to ``no``.
 
 Default: ``yes``.
 
+.. _lookup-cache:
+
+Lookup Cache
+------------
+
+Beets keeps responses from MusicBrainz, Discogs and Deezer (searches and
+lookups by ID) in a separate SQLite file, ``lookup_cache.db``, in your
+configuration directory, so that retrying an import does not fetch what is
+already known. The file is not part of your library: delete it whenever you
+like, or run :ref:`beet cache --clear <cache-cmd>`.
+
+.. code-block:: yaml
+
+    lookup_cache:
+        enabled: yes
+        refresh: no
+        ttl:
+            lookup: 30
+            search: 7
+            empty: 1
+        max_size: 200
+
+- **enabled**: Turn the cache off completely with ``no``. Default: ``yes``.
+- **refresh**: Ignore stored responses when reading, but still store the fresh
+  ones. ``beet import --refresh`` sets this for one run. The ``mbsync``,
+  ``bpsync``, ``mbupdate`` (``mbcollection``), ``missing`` and ``deezerupdate``
+  commands always do so, because they exist to bring data up to date.
+  Default: ``no``.
+- **ttl**: Lifetime in days. ``lookup`` applies to lookups by ID, ``search`` to
+  searches and browses, ``empty`` to results with no hits (so that a new
+  upload shows up quickly). Defaults: 30, 7 and 1.
+- **max_size**: Size cap in MiB. Expired entries are pruned first, then the
+  oldest ones. Default: ``200``.
+
+What is not cached: failed requests (errors, timeouts, ``429``/``5xx``),
+bodies that are not valid JSON, error replies sent with status 200 (as Deezer
+does), anything that is not a plain ``GET``, and private account endpoints
+(MusicBrainz collections or authenticated requests, Discogs OAuth, users,
+collections, wantlists and marketplace). Credentials never become part of a
+cache key or are stored; Discogs ``user_data`` is dropped from stored
+responses.
+
+Several beets processes can share the cache at once. If the file is corrupt,
+locked for too long or read-only, beets logs one line and works without it.
+Spotify is not cached (its requests are authenticated).
+
 .. _path-format-config:
 
 Path Format Configuration
