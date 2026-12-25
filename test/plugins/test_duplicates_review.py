@@ -160,6 +160,16 @@ class TestReview(PluginMixin, TestHelper, IOMixin):
         assert "1 hidden (legitimate)" in out
         assert "1 hidden (editions)" in out
 
+    def test_delete_keeps_a_file_that_a_kept_track_uses(self):
+        high = self.track("A", 320000)
+        low = self.track("B", 128000)
+        low.path = high.path
+        low.store()
+        out = self.interact("d", "1", "y")
+        assert "Keeping the file" in out
+        assert os.path.exists(high.path)
+        assert [i.id for i in self.lib.items()] == [high.id]
+
     # Actions.
 
     def test_default_action_is_keep_all_and_remembered(self):

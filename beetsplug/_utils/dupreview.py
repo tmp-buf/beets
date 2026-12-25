@@ -366,9 +366,22 @@ class Review:
             ui.print_("Cancelled.")
             return False
 
+        # Another entry may use the same file; deleting it would take the
+        # file of the copy that stays.
+        gone_ids = {i.id for i in gone}
+        in_use = {i.path for i in self.lib.items() if i.id not in gone_ids}
+        in_use |= {os.path.realpath(i.path) for i in keep}
         for item in gone:
+            shared = delete and (
+                item.path in in_use or os.path.realpath(item.path) in in_use
+            )
+            if shared:
+                ui.print_(
+                    "Keeping the file, a kept track uses it: "
+                    f"{util.displayable_path(item.path)}"
+                )
             try:
-                item.remove(delete=delete)
+                item.remove(delete=delete and not shared)
             except (OSError, util.HumanReadableError) as exc:
                 ui.print_(
                     f"Could not remove {util.displayable_path(item.path)}: {exc}"
