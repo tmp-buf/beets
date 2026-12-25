@@ -186,6 +186,23 @@ class TestStore:
         assert not cache.disabled
 
 
+    def test_finished_threads_release_their_connections(self, cache):
+        import gc
+        import os
+
+        def count_fds():
+            return len(os.listdir("/proc/self/fd"))
+
+        self.put(cache, "warm")
+        before = count_fds()
+        for n in range(30):
+            t = threading.Thread(target=cache.get, args=(f"k{n}",))
+            t.start()
+            t.join()
+        gc.collect()
+        assert count_fds() - before < 10
+
+
 class TestFailureModes:
     def test_corrupt_file_disables_the_cache_with_one_log_line(
         self, tmp_path, caplog
