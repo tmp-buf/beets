@@ -48,6 +48,10 @@ New features
   retries do not refetch known data. Use ``beet import --refresh`` to bypass it
   and :ref:`beet cache <cache-cmd>` to inspect or clear it. ``mbsync`` and
   similar update commands always fetch fresh data.
+- :doc:`plugins/musicbrainz`: Add the ``mbgenres`` command, which fills in
+  missing genres of albums and singletons already in the library from
+  MusicBrainz, ordered by votes, with ``genres_max`` and ``genres_min_votes``
+  options. No API key is needed. See :ref:`mbgenres-cmd`.
 
 Bug fixes
 ~~~~~~~~~
