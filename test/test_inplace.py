@@ -324,6 +324,14 @@ class RerunTest(InPlaceTestCase):
         )
         assert len(self.in_place().duplicates) == 1
 
+    def test_symlinked_folders_do_not_add_files_twice(self):
+        self.album("Some Artist", "[1997] Some Album")
+        (self.root / "Genre" / "Some Artist" / "a loop").symlink_to("..")
+        (self.root / "A link").symlink_to(self.root / "Genre")
+        result = self.in_place()
+        assert result.tracks == 2
+        assert len(self.lib.items()) == 2
+
     def test_progress_names_what_is_being_read(self):
         self.album("Some Artist", "[1997] Some Album")
         self.album("Some Artist", "[1998] Other Album")

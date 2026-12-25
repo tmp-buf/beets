@@ -321,11 +321,19 @@ def find_cover(directories: Iterable[PathBytes]) -> PathBytes | None:
 
 
 def _read(
-    lib: library.Library, path: PathBytes, result: InPlaceResult
+    lib: library.Library,
+    path: PathBytes,
+    result: InPlaceResult,
+    seen: set[PathBytes],
 ) -> tuple[library.Item | None, library.Item | None]:
     """Return `(new, known)` for the file: the item read from it, or the item
-    the library already has for it. Neither if it is no music.
+    the library already has for it. Neither if it is no music or if this run
+    already read the file through another path (symlinked folders).
     """
+    real = os.path.realpath(path)
+    if real in seen:
+        return None, None
+    seen.add(real)
     for spelling in lib.path_spellings(path):
         if known := lib.items(PathQuery("path", spelling)).get():
             return None, known
@@ -378,6 +386,8 @@ def import_in_place(
     """
     result = InPlaceResult()
     note = progress or (lambda _: None)
+    # Real paths of the files read so far: a symlinked folder shows them again.
+    read: set[PathBytes] = set()
     seen: set[tuple[str, str]] = set()
     db_writes = not pretend
 
@@ -411,7 +421,7 @@ def import_in_place(
             items: list[library.Item] = []
             known: list[library.Item] = []
             for path in files:
-                new, old = _read(lib, path, result)
+                new, old = _read(lib, path, result, read)
                 if new:
                     items.append(new)
                 elif old:
