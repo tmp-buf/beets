@@ -260,6 +260,18 @@ def assign_items(
     return list(mapping.items()), extra_items, extra_tracks
 
 
+def record_matched_length(item: Item, track: TrackInfo) -> None:
+    """Remember the length the matched source gives for `item`.
+
+    It is stored as the flexible ``matched_length`` and never written to
+    files. A match without a length clears a stale value.
+    """
+    if track.get("length"):
+        item["matched_length"] = track.length
+    elif "matched_length" in item._values_flex:
+        del item["matched_length"]
+
+
 # Structures that compose all the information for a candidate match.
 @dataclass
 class Match:
@@ -376,9 +388,11 @@ class AlbumMatch(Match):
         album_mbids = kept_mbids(
             self.info.item_data, self.items, ALBUM_MBID_FIELD_GROUPS
         )
-        for item, data in self.merged_pairs:
+        for item, track in self.item_info_pairs:
+            data = track.merge_with_album(self.info)
             mbids = kept_mbids(data, [item], TRACK_MBID_FIELD_GROUPS)
             item.update({**data, **album_mbids, **mbids})
+            record_matched_length(item, track)
 
     def apply_album_metadata(self, album: Album) -> None:
         """Apply album-level metadata to the Album object."""
@@ -423,6 +437,7 @@ class TrackMatch(Match):
 
         data = self.info.item_data
         self.item.update({**data, **kept_mbids(data, [self.item])})
+        record_matched_length(self.item, self.info)
 
 
 # A structure for holding a set of possible matches to choose between. This
