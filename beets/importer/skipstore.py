@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from beets import config
+from beets.exceptions import UserError
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -409,16 +410,28 @@ class SkipStore:
         self.path = path or default_path()
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.path, timeout=TIMEOUT)
+        try:
+            conn = sqlite3.connect(self.path, timeout=TIMEOUT)
+        except sqlite3.Error as exc:
+            raise UserError(self._unusable(exc)) from exc
         try:
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS skips ("
                 "key TEXT PRIMARY KEY, version INTEGER, payload TEXT)"
             )
+        except sqlite3.Error as exc:
+            conn.close()
+            raise UserError(self._unusable(exc)) from exc
         except BaseException:
             conn.close()
             raise
         return conn
+
+    def _unusable(self, exc: Exception) -> str:
+        return (
+            f"cannot use the skipped list {self.path}: {exc}. "
+            "Delete the file to start over."
+        )
 
     def exists(self) -> bool:
         return os.path.exists(self.path)

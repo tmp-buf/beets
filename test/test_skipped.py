@@ -243,6 +243,13 @@ class RecordTest(SkippedTestBase):
         self.quiet_import(album, fallback="asis")
         assert len(self.lib.items()) == 2
 
+    def test_corrupt_store_is_explained_not_a_traceback(self):
+        with open(self.store.path, "wb") as f:
+            f.write(b"this is not a database" * 100)
+        for args in (["skipped"], ["skipped", "--forget", "-y"]):
+            with pytest.raises(UserError, match="Delete the file"):
+                self.run_command(*args)
+
     def test_locked_store_never_breaks_an_import(self):
         album = _make_album(self.root, "a")
         other = sqlite3.connect(self.store.path)
