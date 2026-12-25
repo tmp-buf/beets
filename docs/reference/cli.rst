@@ -395,6 +395,44 @@ album, some changes shown by the ``update`` command may be overridden by data
 from other tracks on the same album. This means that running the ``update``
 command multiple times may show the same changes being applied.
 
+If a deleted file still exists under the same name somewhere in the library,
+``update`` points you to ``beet relocate``, which repoints the item instead of
+forgetting it.
+
+.. _relocate-cmd:
+
+relocate
+~~~~~~~~
+
+::
+
+    beet relocate [-p] [-y] [-s DIR] [QUERY]
+
+Repoint items whose file was moved or renamed outside of beets, so that they
+keep their id, ``added`` date and flexible attributes. Files are never touched,
+only the database changes.
+
+``relocate`` finds the items matching ``QUERY`` whose file is gone and looks for
+audio files below the library directory (and below every ``-s``/``--search``
+directory) that no item uses. A file counts as the moved one when file name,
+tags (MusicBrainz track ID, title, artist, album), format, bitrate and length
+agree. A stored length that differs from the file does not rule it out, because
+it may be the length of the matched release; titles must be equal, so "Seed" is
+never confused with "Seed (2004 Version)". A file is only assigned to one item.
+If several files fit equally well, or several items want the same file, the
+items are listed as ``ambiguous`` and left alone. If the album cover moved along
+with the tracks, ``artpath`` is repointed too.
+
+The command first prints what it found, grouped by old and new folder, and asks
+before changing anything. ``-p``/``--pretend`` only prints; ``-y``/``--yes``
+applies without asking. Without a terminal, nothing is changed unless ``-y`` is
+given. Before the first change the database is copied to
+``library.db-before-relocate-DATE.bak``.
+
+If the whole library directory (or the drive an item lives on) is absent, for
+example because a disk is not mounted, those items are not reported as missing
+and nothing is changed.
+
 .. _write-cmd:
 
 write
