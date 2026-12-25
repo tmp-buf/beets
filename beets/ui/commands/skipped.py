@@ -94,7 +94,8 @@ def _source_of(entry: SkipEntry, items: list[Any]) -> Source:
 def load_views(store: SkipStore, paths: list[bytes]) -> list[View]:
     """Return the entries under `paths` (all if empty), best score first.
 
-    Entries whose files are all gone are removed from the store on the way.
+    Entries whose files are all gone are not shown, and are removed from the
+    store unless their parent folder is gone as well.
     """
     entries, bad = store.load()
     if bad:
@@ -113,7 +114,13 @@ def load_views(store: SkipStore, paths: list[bytes]) -> list[View]:
             continue
         status = entry.status()
         if status == "gone":
-            gone.append(entry.key)
+            # With the parent folder gone too, a drive may just be unmounted.
+            if any(
+                os.path.isdir(syspath(os.path.dirname(p)))
+                or os.path.isdir(syspath(os.path.dirname(os.path.dirname(p))))
+                for p in entry.paths
+            ):
+                gone.append(entry.key)
             continue
         try:
             items = entry.load_items()
