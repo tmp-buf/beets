@@ -76,6 +76,7 @@ def update_items(
 
         # Walk through the items and pick up their changes.
         affected_albums = set()
+        deleted: list[bytes] = []
         for item in items:
             # Item deleted?
             if not item.path or not os.path.exists(syspath(item.path)):
@@ -84,6 +85,7 @@ def update_items(
                 if not pretend:
                     item.remove(True)
                 affected_albums.add(item.album_id)
+                deleted.append(item.path)
                 continue
 
             # Did the item change since last checked?
@@ -134,6 +136,11 @@ def update_items(
                     # which is set in the call to read(), so we don't
                     # check this again in the future.
                     item.store(fields=item_fields)
+
+        if deleted:
+            from beets.library.relocate import deleted_files_hint
+
+            ui.print_(deleted_files_hint(lib, deleted, pretend))
 
         # Skip album changes while pretending.
         if pretend:

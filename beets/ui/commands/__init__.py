@@ -93,6 +93,14 @@ _COMMAND_SPECS: tuple[tuple[str, str, str, str, tuple[str, ...], bool], ...] = (
         False,
     ),
     (
+        "relocate",
+        "relocate_cmd",
+        "relocate",
+        "repoint items at files that were moved or renamed outside beets",
+        (),
+        False,
+    ),
+    (
         "config",
         "config_cmd",
         "config",
