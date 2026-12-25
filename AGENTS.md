@@ -72,7 +72,7 @@ BEETSDIR=/tmp/beets_test_cfg .venv/bin/pytest -p no:cov -q test/autotag/ test/pl
 This branch carries two major sets of improvements on top of Beets 2.15.0: **performance optimizations** and **bulk-import matching quality improvements**. Preserve the invariants below when editing these modules.
 
 ### A. CLI Startup & Lazy Imports
-- **`beets/ui/commands/__init__.py`**: Uses `LazySubcommand` proxies for all 13 default commands plus module `__getattr__` fallback so command modules only import when invoked or inspected.
+- **`beets/ui/commands/__init__.py`**: Uses `LazySubcommand` proxies for all default commands plus module `__getattr__` fallback so command modules only import when invoked or inspected.
 - **`beets/ui/commands/import_/__init__.py`**: Defers `TerminalImportSession` import until `import_files()`.
 - **`beets/autotag/__init__.py`**: Lazily imports `.match` and `.source` via `__getattr__`.
   - **Invariant**: Keep `from .distance import ...` and `from .hooks import ...` eager — making `distance` lazy causes `from beets.autotag import distance` to collide with the submodule name `beets.autotag.distance` (`TypeError: 'module' object is not callable`).
@@ -164,7 +164,11 @@ This branch carries two major sets of improvements on top of Beets 2.15.0: **per
 - **`beets/importer/skipstore.py`** & **`beets/ui/commands/skipped.py`**: `skipped.db` (own SQLite file in the config dir, versioned JSON rows, never pickle) is written from `ImportSession.log_choice` (skips, duplicate skips; not for `-L` queries, pretend, aborts, or tasks without items) and cleaned in `mark_done`. Writes must never raise. `beet skipped` rescoring uses `propose_albums`/`propose_tracks` in `autotag/match.py`; `--accept`/`--review` run `SkippedImportSession`, which rebuilds tasks from the saved files (`produce_tasks`) and injects candidates (`inject_candidates`, called from `stages.lookup_candidates`), so everything else is the normal pipeline.
 - **`beets/importer/inplace.py`** (`beet import --in-place`): own code path, not the import pipeline: no plugin stage or event, no file operation, no lookup. It fills missing tags in the DB only (reusing `beetsplug.fromfilename` helpers and `infer_album_from_paths`), sets the typed flexible attribute `unverified` (`LibModel._types`), records cover files as `artpath` in place and sets `item.mtime` so `beet update` keeps the inferred values.
   - **Invariant**: `AlbumMatch`/`TrackMatch.apply_metadata`, `apply_album_metadata`, `ImportTask.reimport_metadata` (APPLY/RETAG) and `mbsync` call `mark_verified()`/drop the flag; keep them in sync.
-- **`beetsplug/doctor.py`**: read-only `beet doctor` audit (incomplete albums, missing art / `original_year`, audio files under `directory` not in the DB, sibling folders differing only by case).
+- **`beetsplug/doctor.py`**: `beet doctor [CHECK...]` audit, which must never write anything (DB included) without `--fix`. Fixes preview, ask, never overwrite or delete files, and `-y` never starts imports.
+- **`beets/library/relocate.py`** (`beet relocate`): repoints `path`/`artpath` only. A differing title, album (unless the track MBIDs agree) or MBID rules a file out; a length difference must not, since old libraries store the matched length. Ambiguous cases are listed, never guessed.
+- **`matched_length`** (flexible, DB only): the matched source's track length, set in `AlbumMatch`/`TrackMatch.apply_metadata`, and saved by `Item` when an old stored length is replaced by the audio's. `doctor lengths` depends on it.
+- **`beetsplug/_utils/lookup_cache.py`** (`lookup_cache.db` in the config dir, `beet cache`): raw GET responses of MusicBrainz, Discogs and Deezer. Never cache errors, credentials or account endpoints; failures disable the cache, never an import. Commands meant to bring data up to date (`mbsync`, `missing`, `mbgenres`, ...) call `refresh_reads()`.
+- **`beetsplug/_utils/mbgenres.py`** (`beet mbgenres`) and **`beetsplug/_utils/dupreview.py`** (`beet duplicates --review`): genres are never erased on a failed or empty lookup; the last copy, or a file/cover another entry uses, is never deleted.
 - **`beetsplug/discogs/__init__.py`**: OAuth/client setup is lazy via `__getattr__("discogs_client")`, so non-import commands never prompt.
 
 ### H. Upstream Issue Fixes (invariants)
