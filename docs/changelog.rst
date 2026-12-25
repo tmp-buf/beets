@@ -12,6 +12,18 @@ Unreleased
 New features
 ~~~~~~~~~~~~
 
+- Add the ``relocate`` command (:ref:`relocate-cmd`), which repoints items at
+  files that were moved or renamed outside of beets without losing their id or
+  attributes. ``beet update`` now points to it when deleted files exist
+  elsewhere in the library.
+- :doc:`plugins/doctor`: Add a check for missing files and a check for tracks
+  whose audio length differs from the matched release's length, select checks
+  by name (``beet doctor lengths art``) and add ``--fix``, which offers a fix
+  with a preview and a prompt for each problem.
+- The length of the matched track is now stored as the ``matched_length``
+  attribute on import (never written to files). When a stored length that
+  likely came from the matched source is about to be replaced by the audio's,
+  it is kept there.
 - :doc:`plugins/autobpm`: Add ``min_bpm`` and ``max_bpm`` options (and
   ``-m``/``--min-bpm`` and ``-M``/``--max-bpm`` flags) to restrict the detected
   BPM to a range, which helps against wrong detections such as syncopated
