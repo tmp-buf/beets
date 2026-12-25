@@ -122,8 +122,12 @@ def load_views(store: SkipStore, paths: list[bytes]) -> list[View]:
                 View(entry, status, _source_of(entry, items), proposal)
             )
         except Exception as exc:
-            log.debug("skipped entry {} unusable: {}", entry.key, exc)
-            gone.append(entry.key)
+            # Keep it: the cause may be a plugin or a setting, not the entry.
+            log.warning(
+                "skipped entry {} unusable, left as it is: {}",
+                displayable_path(entry.paths, "; "),
+                exc,
+            )
     if gone:
         store.delete(gone)
     views.sort(key=lambda v: (v.score is None, -(v.score or 0)))
