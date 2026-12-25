@@ -286,8 +286,20 @@ def build_plan(
         } | {b"." + _norm(i.format).encode() for i in rest if i.format}
         pool = [c for c in cands if c.path not in tags and c.ext in wanted]
         tags.update(_read_all(c.path for c in pool))
+        # A title that differs rules a file out, so look only at the files
+        # with the item's title (or none): linear instead of items x files.
+        usable = [c for c in cands if tags.get(c.path) is not None]
+        by_title: dict[str, list[Candidate]] = defaultdict(list)
+        untitled: list[Candidate] = []
+        for c in usable:
+            title = tags[c.path].title  # type: ignore[union-attr]
+            (by_title[title] if title else untitled).append(c)
         for item in rest:
-            evaluate(item, [c for c in cands if c.path in tags])
+            title = _norm(item.title)
+            evaluate(
+                item,
+                by_title.get(title, []) + untitled if title else usable,
+            )
 
     by_cand: dict[bytes, dict[int | None, float]] = defaultdict(dict)
     for iid, found in scores.items():
