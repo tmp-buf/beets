@@ -55,6 +55,8 @@ class ImportSession:
     skipped_items: set[PathBytes]
     # Top-level paths to import even if the incremental history has them.
     retry_paths: set[PathBytes]
+    # Set when files are only read to look them up: no file may be created.
+    lookup_only: bool = False
 
     def __init__(
         self,
