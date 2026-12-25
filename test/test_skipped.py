@@ -350,6 +350,16 @@ class ListTest(SkippedTestBase):
         assert "No skipped" in self.run_with_output("skipped")
         assert self.entries() == []
 
+    def test_entries_on_an_unmounted_drive_are_kept(self):
+        drive = self.root / "drive"
+        album = _make_album(drive / "artist", "a")
+        self.quiet_import(album)
+        drive.rename(self.root / "unmounted")
+        assert "No skipped" in self.run_with_output("skipped")
+        assert len(self.entries()) == 1
+        (self.root / "unmounted").rename(drive)
+        assert "Tag Album" in self.run_with_output("skipped")
+
     def test_entries_that_fail_to_score_are_kept(self):
         # A failing plugin or setting must not empty the store.
         self.quiet_import(_make_album(self.root, "a"))
