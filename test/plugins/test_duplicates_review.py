@@ -170,6 +170,20 @@ class TestReview(PluginMixin, TestHelper, IOMixin):
         assert os.path.exists(high.path)
         assert [i.id for i in self.lib.items()] == [high.id]
 
+    def test_delete_keeps_a_cover_that_another_album_uses(self):
+        high = self.track("A", 320000)
+        low = self.track("B", 128000)
+        art = os.path.join(os.path.dirname(high.path), b"cover.jpg")
+        with open(art, "wb") as fh:
+            fh.write(b"jpg")
+        for item in (high, low):
+            album = item.get_album()
+            album.artpath = art
+            album.store()
+        self.interact("d", "1", "y")
+        assert os.path.exists(art)
+        assert [a.artpath for a in self.lib.albums()] == [art]
+
     # Actions.
 
     def test_default_action_is_keep_all_and_remembered(self):
