@@ -153,6 +153,101 @@ Optional command flags:
   metadata is fetched from the sources again (and stored fresh). Equivalent to
   ``lookup_cache.refresh: yes``.
 
+.. _import-in-place:
+
+Importing in place
+~~~~~~~~~~~~~~~~~~
+
+::
+
+    beet import --in-place [--pretend] [-s] [--flat] PATH...
+
+``--in-place`` adds a collection to the library exactly where it is, for music
+that online sources barely cover. It never changes a file: nothing is moved,
+copied, linked, written, retagged, deleted or pruned, no clutter is removed and
+no artwork is fetched, embedded or moved. This holds whatever your
+configuration says (``move``, ``write``, ``incremental``, plugins and so on).
+No plugin stage runs and nothing is looked up, so there is no network access.
+It never asks anything and works without a terminal.
+
+Combining it with ``-c``, ``-m``, ``-w``, ``-a``, ``-t``, ``-L``,
+``--from-scratch``, ``-g``, ``-S``, ``--set``, ``--from-logfile`` or
+``--retry-skipped`` is an error. ``--pretend`` prints what would be added;
+``-s`` adds every track as a singleton; ``--flat`` treats everything below a
+path as one album. Files outside the library directory are fine.
+
+**Missing tags** (``title``, ``artist``, ``track``, ``album``, ``albumartist``,
+``year`` and the disc of ``CD1``/``CD2`` folders) are filled in the database
+only, from file and folder names. Tags that exist always win. This does not
+need the :doc:`fromfilename </plugins/fromfilename>` plugin, but follows its
+rules for file names (``03. Title``, ``Artist - Title``, ``01 - Artist -
+Title``) and uses the same folder layouts as the importer (``[1997] Album``,
+``Artist - (1997) Album [FLAC]``, ``CD1`` and so on). Some notes:
+
+- In ``Genre/Artist/[1997] Album/03. Title.opus`` the artist is the folder
+  above the album folder. That folder is not taken as the artist when it is a
+  collection (a folder with albums nested two levels or more below it, such as
+  a genre) or, for an album folder without a year or ``Artist - `` prefix, when
+  it is the folder you import. Those albums get no artist unless the file names
+  or tags have one.
+- Folders named ``Various Artists`` (``va``, ...) make a compilation: the album
+  artist is ``va_name``, ``comp`` is set and ``Artist - Title`` file names give
+  each track its own artist.
+- Loose files in a folder that also has album folders belong to that artist and
+  are added as singletons without an album.
+- A tagged album artist is kept; otherwise the folder artist is used if no
+  tagged artist contradicts it, then the most common track artist.
+
+**Unverified.** Every item and album gets the flexible attribute ``unverified:
+yes``. It lives in the database only, never in files::
+
+    beet ls unverified:1
+    beet ls -a unverified:1
+
+A match from a metadata source clears it: applying a candidate in a normal
+``beet import`` (for instance ``beet import -L unverified:1``) or ``beet
+mbsync``. Importing as-is keeps it.
+
+**Cover art.** A cover file in the album folder (``cover``, ``folder``,
+``front``, ``art``, ``album`` or your ``art_filename``, with the extension
+``jpg``, ``jpeg``, ``png`` or ``gif``) is recorded as ``artpath`` where it is.
+It is never copied or touched, but later commands treat it as the album's art:
+``beet move`` moves it along with the album, ``beet remove -d`` deletes it with
+the files, and replacing the art later (for instance with ``fetchart --force``)
+removes the old file.
+
+**Running it again** is safe: files that the library already has (also through
+symlinks) are skipped and keep all their data, so only new files are added. A
+new file in the folder of an existing album joins that album. Nothing is
+recorded in the incremental history, so a later normal import of the same
+folder is not skipped, and since the files are in the library already, they
+are replaced in place, with their ``added`` date and custom fields kept.
+
+**Duplicates.** Without prompts there is nobody to decide, and two folders with
+the same name may be different editions, so albums with the same album artist
+and name as an existing album (or another one of the same run) are added as
+separate entries. The summary counts and lists them.
+
+What later commands do with such items:
+
+- ``beet update`` leaves them alone: the stored modification time says that the
+  database is current, so the inferred values are not replaced by the empty
+  tags. Once a file changes, ``update`` reads it again as usual.
+- ``beet write``, and ``beet modify`` or ``beet mbsync`` without ``-W``, write
+  the database values to the files, which includes the inferred ones. Use
+  ``-W``, or leave out ``unverified:1`` items with ``^unverified:1``, if you
+  don't want that.
+- ``beet move`` moves them into the library directory like any other item.
+  ``beet modify``, ``beet update`` and ``beet mbsync`` only move files that
+  already are inside the library directory (``-M`` prevents that), so a
+  collection that you import in place from your library directory may be
+  renamed by them to match your path formats.
+- Files in the library directory are not treated differently by the import
+  itself: they stay where they are.
+
+Speed: reading the tags dominates, about 70 s for 3500 Opus files on a cold
+cache and a few seconds when run again.
+
 .. _py7zr: https://pypi.org/project/py7zr/
 
 .. _rarfile: https://pypi.org/project/rarfile/

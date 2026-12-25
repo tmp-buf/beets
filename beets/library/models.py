@@ -82,7 +82,14 @@ class LibModel(dbcore.Model["Library"]):
         return {
             **plugins.types(cls),  # type: ignore[arg-type]
             "data_source": TYPE_BY_FIELD["data_source"],
+            # Set by `import --in-place` until a metadata source matched it.
+            "unverified": types.BOOLEAN,
         }
+
+    def mark_verified(self) -> None:
+        """Drop the ``unverified`` flag of an in-place import."""
+        if "unverified" in self._values_flex:
+            del self["unverified"]
 
     @cached_classproperty
     def _queries(cls) -> dict[str, FieldQueryType]:

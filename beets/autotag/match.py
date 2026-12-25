@@ -389,6 +389,7 @@ class AlbumMatch(Match):
             self.info.item_data, self.items, ALBUM_MBID_FIELD_GROUPS
         )
         for item, track in self.item_info_pairs:
+            item.mark_verified()
             data = track.merge_with_album(self.info)
             mbids = kept_mbids(data, [item], TRACK_MBID_FIELD_GROUPS)
             item.update({**data, **album_mbids, **mbids})
@@ -397,6 +398,7 @@ class AlbumMatch(Match):
     def apply_album_metadata(self, album: Album) -> None:
         """Apply album-level metadata to the Album object."""
         data = self.info.item_data
+        album.mark_verified()
         album.update({**data, **kept_mbids(data, [album])})
 
 
@@ -436,6 +438,7 @@ class TrackMatch(Match):
             self.item.clear()
 
         data = self.info.item_data
+        self.item.mark_verified()
         self.item.update({**data, **kept_mbids(data, [self.item])})
         record_matched_length(self.item, self.info)
 

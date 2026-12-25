@@ -21,6 +21,10 @@ log = logging.getLogger("beets")
 
 
 class ImportCLIOpts(Protocol):
+    in_place: bool | None
+    pretend: bool | None
+    singletons: bool | None
+    flat: bool | None
     copy: bool | None
     library: bool | None
     from_logfiles: list[str] | None
@@ -154,7 +158,94 @@ def import_files(
     plugins.send("import", lib=lib, paths=paths)
 
 
+# Options that `--in-place` cannot honour: it never changes files, looks
+# anything up or asks. Maps the option's name to its flag for the message.
+IN_PLACE_CONFLICTS = {
+    "copy": "-c/--copy",
+    "move": "-m/--move",
+    "write": "-w/--write",
+    "autotag": "-a/--autotag",
+    "library": "-L/--library",
+    "timid": "-t/--timid",
+    "from_scratch": "--from-scratch",
+    "group_albums": "-g/--group-albums",
+    "search_ids": "-S/--search-id",
+    "set_fields": "--set",
+    "from_logfiles": "--from-logfile",
+    "retry_skipped": "--retry-skipped",
+}
+
+
+def import_in_place_func(
+    lib: Library, opts: ImportCLIOpts, args: list[str]
+) -> None:
+    """Handle `import --in-place`: add music without changing any file."""
+    from beets.importer.inplace import import_in_place
+
+    values = vars(opts)
+    conflicts = [
+        flag for key, flag in IN_PLACE_CONFLICTS.items() if values.get(key)
+    ]
+    if conflicts:
+        raise UserError(
+            f"--in-place never changes files or looks anything up, so it "
+            f"can't be combined with {', '.join(conflicts)}"
+        )
+    if not args:
+        raise UserError("no path specified")
+    for path in args:
+        if not os.path.exists(syspath(normpath(os.fsencode(path)))):
+            raise UserError(f"no such file or directory: {path}")
+
+    # Nothing may act on the user's import settings meanwhile.
+    for key in ("copy", "move", "link", "hardlink", "reflink", "write"):
+        config["import"][key] = False
+    for key in ("autotag", "incremental", "resume", "delete"):
+        config["import"][key] = False
+
+    result = import_in_place(
+        lib,
+        [os.fsencode(p) for p in args],
+        pretend=bool(opts.pretend),
+        singletons=bool(opts.singletons),
+        flat=bool(opts.flat),
+    )
+    if opts.pretend:
+        for line in result.lines:
+            ui.print_(line)
+    if result.tracks:
+        what = [f"{result.albums} albums"]
+        if result.singletons:
+            what.append(f"{result.singletons} singletons")
+        verb = "Would add" if opts.pretend else "Added"
+        summary = f"{verb} {' and '.join(what)} ({result.tracks} tracks)"
+        if result.joined:
+            summary += f", {result.joined} of them to existing albums"
+        if result.covers:
+            summary += f"; {result.covers} covers recorded"
+        ui.print_(f"{summary}. All are marked unverified.")
+    else:
+        ui.print_("Nothing new to add.")
+    if result.known:
+        ui.print_(f"{result.known} files were already in the library.")
+    if result.unreadable:
+        ui.print_(f"{result.unreadable} files could not be read.")
+    if result.duplicates:
+        ui.print_(
+            "Albums that share artist and name with another album "
+            f"(kept as separate entries): {len(result.duplicates)}"
+        )
+        for line in result.duplicates[:10]:
+            ui.print_(f"  {line}")
+        if len(result.duplicates) > 10:
+            ui.print_(f"  ... and {len(result.duplicates) - 10} more")
+
+
 def import_func(lib: Library, opts: ImportCLIOpts, args: list[str]) -> None:
+    if opts.in_place:
+        import_in_place_func(lib, opts, args)
+        return
+
     config["import"].set_args(vars(opts))
 
     if opts.refresh:
@@ -255,6 +346,16 @@ def _store_dict(
 
 import_cmd = ui.Subcommand(
     "import", help="import new music", aliases=("imp", "im")
+)
+import_cmd.parser.add_option(
+    "--in-place",
+    dest="in_place",
+    action="store_true",
+    help=(
+        "add the files where they are, without changing, copying or moving "
+        "any file and without lookups; missing tags are inferred from names "
+        "(database only) and everything is marked unverified"
+    ),
 )
 import_cmd.parser.add_option(
     "-c",

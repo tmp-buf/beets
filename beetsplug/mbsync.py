@@ -208,6 +208,7 @@ class MBSyncPlugin(BeetsPlugin):
                     # Update album structure to reflect an item in it.
                     for key in library.Album.item_keys:
                         album[key] = any_changed_item[key]
+                    album.mark_verified()
                     album.store()
 
                     # Move album art (and any inconsistent items).
