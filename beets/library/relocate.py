@@ -297,8 +297,7 @@ def build_plan(
         for item in rest:
             title = _norm(item.title)
             evaluate(
-                item,
-                by_title.get(title, []) + untitled if title else usable,
+                item, by_title.get(title, []) + untitled if title else usable
             )
 
     by_cand: dict[bytes, dict[int | None, float]] = defaultdict(dict)

@@ -279,12 +279,7 @@ class Review:
         self.summary(len(todo))
 
     def show(
-        self,
-        n: int,
-        total: int,
-        items: Sequence[Item],
-        kind: str,
-        reason: str,
+        self, n: int, total: int, items: Sequence[Item], kind: str, reason: str
     ) -> None:
         first = items[0]
         ui.print_(
