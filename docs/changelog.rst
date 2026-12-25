@@ -54,8 +54,9 @@ New features
   options. No API key is needed. See :ref:`mbgenres-cmd`.
 - :doc:`plugins/duplicates`: Add ``--review`` (``-R``) to go through groups of
   duplicate tracks interactively with a quality comparison table, a verdict
-  whether the copies look legitimate or redundant, and safe keep, remove and
-  delete actions. ``--only-redundant`` hides the legitimate groups.
+  whether the copies look redundant, are different editions or look
+  legitimate, and safe keep, remove and delete actions. ``--only-redundant``
+  hides all but the redundant groups.
 
 Bug fixes
 ~~~~~~~~~
