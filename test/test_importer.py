@@ -1302,6 +1302,70 @@ class GlobalGroupAlbumsImportTest(GroupAlbumsImportTest):
         self.importer.default_choice = importer.Action.ASIS
         self.config["import"]["group_albums"] = True
 
+    def _import_again(self, **config):
+        """Import in a new session, as running `beet import` again would."""
+        session = self.setup_importer(
+            group_albums=True, duplicate_action="keep", **config
+        )
+        session.default_choice = importer.Action.ASIS
+        session.run()
+
+    def _titles(self):
+        return sorted(item.title for item in self.lib.items())
+
+    def test_incremental_records_directory(self):
+        """Only the albums are recorded, as others may be added later."""
+        history = self._run_split_import(importer.Action.ASIS, incremental=True)
+        directory = self.import_path / "album"
+        assert (os.fsencode(directory),) not in history
+        assert (os.fsencode(directory / "track_1.mp3"),) in history
+
+    def test_incremental_imports_only_new_album(self):
+        self._run_split_import(importer.Action.ASIS, incremental=True)
+        self._import_again(incremental=True)
+        assert len(self.lib.items()) == 3
+
+        self.prepare_track_for_import(4, self.import_path / "album")
+        self.import_media[-1].album = "New Album"
+        self.import_media[-1].save()
+        self._import_again(incremental=True)
+
+        assert self._titles() == [f"Tag Track {n}" for n in range(1, 5)]
+
+    def test_incremental_skip_later_offers_only_skipped(self):
+        config = {"incremental": True, "incremental_skip_later": True}
+        self._run_split_import(importer.Action.SKIP, **config)
+        assert len(self.lib.albums()) == 1
+
+        self._import_again(**config)
+
+        assert self._titles() == [f"Tag Track {n}" for n in range(1, 4)]
+
+    def test_split_choice_records_imported_directory(self):
+        """Choosing to split records the directory, even if nothing is left."""
+        self._run_split_import(importer.Action.ASIS, incremental=True)
+        session = self.setup_importer(incremental=True, group_albums=False)
+        session.add_choice(importer.Action.ALBUMS)
+        session.run()
+
+        assert len(self.lib.items()) == 3
+        assert (
+            os.fsencode(self.import_path / "album"),
+        ) in ImportState().taghistory
+
+    def test_resume_skips_finished_albums(self):
+        """An aborted import goes on with the unfinished albums of a folder."""
+        self.import_media[0].album = "Album B"
+        self.import_media[0].save()
+        ImportState().progress_add(
+            os.fsencode(self.import_path),
+            os.fsencode(self.import_path / "album" / "track_1.mp3"),
+        )
+
+        self._import_again(resume=True)
+
+        assert self._titles() == ["Tag Track 2", "Tag Track 3"]
+
 
 class ChooseCandidateTest(AutotagImportTestCase):
     matching = AutotagStub.BAD

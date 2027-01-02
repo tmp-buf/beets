@@ -858,6 +858,10 @@ from many albums mixed together.
 The ``--group-albums`` or ``-g`` option to the :ref:`import-cmd` command is
 equivalent, and the *G* interactive option invokes the same workflow.
 
+With :ref:`incremental`, this option records each album instead of the
+directory, so albums added to the directory later are still imported. The *G*
+interactive option records the directory as well.
+
 Default: ``no``.
 
 .. _autotag:

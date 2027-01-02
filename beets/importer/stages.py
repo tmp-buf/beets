@@ -177,14 +177,26 @@ def group_albums(session: ImportSession) -> StageCoro:
         sorted_items: list[library.Item] = sorted(task.items, key=group)
         for _, items in itertools.groupby(sorted_items, group):
             l_items = list(items)
-            group_task = ImportTask(
-                task.toppath, [i.path for i in l_items], l_items
-            )
+            paths = [i.path for i in l_items]
+            if task.toppath and session.already_imported(task.toppath, paths):
+                log.debug(
+                    "Skipping previously-imported album: {}",
+                    displayable_path(paths),
+                )
+                continue
+
+            group_task = ImportTask(task.toppath, paths, l_items)
             # Grouped by tag, not by directory: nothing for a rescan to
             # reconstruct, so the choice is withheld (see `_get_choices`).
             group_task.is_grouped = True
             tasks += group_task.handle_created(session)
-        tasks.append(_split_sentinel(task))
+        # With the `group_albums` option, the directory must not be added to the
+        # incremental history: albums that are added to it later are new.
+        tasks.append(
+            _split_sentinel(task)
+            if task.choice_flag is Action.ALBUMS
+            else SentinelImportTask(task.toppath, task.paths)
+        )
 
         out = pipeline.multiple(tasks)
 
